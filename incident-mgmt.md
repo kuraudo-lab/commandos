@@ -1,0 +1,317 @@
+# Agentic Incident Management
+
+Build a reproducible lab for agentic incident management on Kubernetes.
+
+The lab should run locally on minikube for development and on Alibaba Cloud for
+cloud demonstrations. It should deploy sample services, observability tooling,
+incident injection tools, and a multi-agent incident response system in the same
+cluster.
+
+## Requirements
+
+- The whole environment can be set up and torn down with one command to control
+  cloud spend.
+- Local development should work on minikube before using Alibaba Cloud.
+- Each major component should live in its own subproject because this repository
+  is a monorepo.
+- Cloud infrastructure should prefer Alibaba Cloud for lower-cost PoC
+  deployments.
+- The system should be demonstrable end-to-end: deploy services, inject an
+  incident, detect it, coordinate a response, and record status updates.
+
+## Proposed Subprojects
+
+- `infra`: Terraform code for Alibaba Cloud resources and Kubernetes access.
+- `apps`: sample applications and Helm values used as incident targets.
+- `observability`: Prometheus and LGTM stack configuration.
+- `chaos`: incident injection tools and scenarios.
+- `agents`: multi-agent incident management system.
+- `platform`: shared Makefile targets, scripts, and environment conventions.
+
+## Story Status
+
+| Story | Title | Status | Notes |
+| --- | --- | --- | --- |
+| 0.1 | Run the system locally on minikube | In progress | Initial Makefile-based minikube startup is implemented. |
+| 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
+| 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
+| 2 | Deploy sample applications and services with Helm | Planned | OpenTelemetry Astronomy Shop Demo is selected as the target app. |
+| 3 | Install observability with Prometheus and LGTM | Planned | Not started. |
+| 4 | Add incident injection tooling | Planned | Not started. |
+| 5 | Build the multi-agent incident management system | Planned | Not started. |
+| 6 | Demonstrate an end-to-end incident response | Planned | Not started. |
+
+## Stories
+
+### Story 0.1: Run the system locally on minikube
+
+Goal:
+
+Create a local development path that can run the core lab on minikube without
+requiring Alibaba Cloud.
+
+Acceptance criteria:
+
+- A developer can create a minikube cluster with a documented command.
+- The minikube profile, driver, CPU, memory, disk size, Kubernetes version, and
+  extra minikube arguments can be configured through Makefile parameters.
+- The local cluster can run the sample applications, observability stack, chaos
+  tooling, and agent system with reduced resource settings.
+- Local values are separated from cloud values.
+- The local setup is documented well enough for a fresh checkout.
+
+Implementation notes:
+
+- Start the local cluster with:
+
+  ```sh
+  make local-up
+  ```
+
+- Override minikube startup parameters when needed:
+
+  ```sh
+  make local-up \
+    MINIKUBE_PROFILE=kuraudo-lab \
+    MINIKUBE_DRIVER=docker \
+    MINIKUBE_CPUS=4 \
+    MINIKUBE_MEMORY=8192 \
+    MINIKUBE_DISK_SIZE=40g
+  ```
+
+- Optional parameters:
+  - `MINIKUBE_KUBERNETES_VERSION`: passes `--kubernetes-version` to minikube.
+  - `MINIKUBE_EXTRA_ARGS`: passes additional arguments to `minikube start`.
+
+- Keep local resource requests small enough for a laptop.
+- Use the same Helm charts and manifests as the cloud path where practical.
+- Prefer configuration overlays instead of duplicating manifests.
+
+Out of scope:
+
+- Production-grade local security.
+- Full parity with Alibaba Cloud networking and load balancers.
+
+### Story 0.2: Provide one-command workflows with Makefile targets
+
+Goal:
+
+Create a Makefile that can set up, update, verify, and tear down the whole lab
+or selected components.
+
+Acceptance criteria:
+
+- `make local-up` starts the minikube-based lab.
+- `make local-down` removes the local lab resources.
+- `make cloud-up` provisions the Alibaba Cloud lab.
+- `make cloud-down` tears down cloud resources to control cost.
+- `make verify` runs basic health checks against the deployed system.
+- Targets are composable, so a developer can deploy only infrastructure,
+  applications, observability, chaos tooling, or agents.
+
+Implementation notes:
+
+- Keep expensive cloud operations explicit.
+- Print the active environment and target cluster before destructive actions.
+- Use the Makefile as orchestration, not as the place for complex logic.
+
+Out of scope:
+
+- A full CI/CD pipeline.
+- Automatic scheduling for nightly shutdown.
+
+### Story 1: Provision a Kubernetes cluster on Alibaba Cloud
+
+Goal:
+
+Provision a cost-conscious Kubernetes cluster on Alibaba Cloud with Terraform.
+
+Acceptance criteria:
+
+- Terraform creates the required Alibaba Cloud resources for a Kubernetes lab
+  cluster.
+- The cluster can be recreated from a clean checkout.
+- Terraform outputs the information needed to access the cluster, including
+  kubeconfig retrieval instructions or automation.
+- The infrastructure is idempotent and can be applied repeatedly without
+  unexpected replacement.
+- The destroy path removes billable resources used by the lab.
+
+Implementation notes:
+
+- Prefer ACK Basic unless the project later needs ACK Pro features.
+- Keep node count and instance types configurable.
+- Make region, cluster name, and environment name configurable.
+- Track billable resources explicitly, especially ECS nodes, cloud disks, load
+  balancers, NAT gateways, EIPs, and log/monitoring services.
+
+Out of scope:
+
+- Multi-region or high-availability production architecture.
+- Long-lived production data storage.
+
+### Story 2: Deploy sample applications and services with Helm
+
+Goal:
+
+Deploy an existing open source demo application that can produce meaningful
+incidents for the agents to detect and manage.
+
+Use the OpenTelemetry Astronomy Shop Demo as the first target application. It is
+already designed as an observable microservice demo, has Kubernetes/Helm
+deployment support, and includes realistic services and dependencies such as
+frontend, cart, checkout, payment, shipping, product catalog, PostgreSQL,
+Redis/Valkey-compatible cart storage, Kafka, load generation, Prometheus, and
+Grafana.
+
+Acceptance criteria:
+
+- The OpenTelemetry Demo can be installed through its published Helm chart.
+- Local and cloud deployments use separate Helm values overlays.
+- The selected deployment includes PostgreSQL and Redis/Valkey-compatible
+  storage so database and cache incidents can be demonstrated.
+- The demo application's built-in load generator produces baseline traffic.
+- The frontend is reachable after deployment.
+- Smoke tests verify a normal user journey, such as browsing products, adding
+  an item to the cart, and completing checkout.
+- Services expose telemetry suitable for Story 3 observability work.
+- At least three incident scenarios are supported by existing components:
+  PostgreSQL failure or slowness, cart storage failure or latency, and checkout
+  or payment service degradation.
+
+Implementation notes:
+
+- Start from the upstream OpenTelemetry Demo Helm chart instead of creating a
+  custom business application.
+- Keep local settings light enough for minikube by reducing replicas, storage,
+  retention, and resource requests.
+- Disable or shrink optional components if they make the local profile too
+  heavy.
+- Keep any project-specific changes as Helm values overlays or wrapper scripts,
+  not as a fork of the upstream demo.
+- Pin the Helm chart version once the first working deployment is verified.
+
+Out of scope:
+
+- Writing a new custom sample application for the first demo.
+- Forking and maintaining the OpenTelemetry Demo unless a concrete blocker is
+  found.
+- Production hardening of the demo application.
+
+### Story 3: Install observability with Prometheus and LGTM
+
+Goal:
+
+Collect metrics, logs, and traces from the lab so incidents can be detected and
+investigated.
+
+Acceptance criteria:
+
+- Prometheus scrapes metrics from Kubernetes and the sample applications.
+- The LGTM stack collects and visualizes logs, metrics, and traces.
+- Grafana dashboards show cluster health, service health, and incident signals.
+- Alerting rules exist for at least the first incident scenarios.
+- The agent system can query the observability data it needs.
+
+Implementation notes:
+
+- Use Helm charts for Prometheus and LGTM components.
+- Keep retention and resource usage low in the local profile.
+- Define dashboards and alert rules as code.
+- Decide whether agents query Grafana, Prometheus, Loki, Tempo, or a thin
+  internal adapter.
+
+Out of scope:
+
+- Enterprise observability governance.
+- Long-term metrics or log retention.
+
+### Story 4: Add incident injection tooling
+
+Goal:
+
+Provide repeatable ways to inject faults into the sample applications and
+cluster so the incident response system can be tested.
+
+Acceptance criteria:
+
+- A developer can trigger named incident scenarios with one command.
+- The first scenarios include service downtime, high latency, and resource
+  exhaustion.
+- Each scenario has a clear start, expected signal, and cleanup path.
+- Incident injection works locally on minikube and in Alibaba Cloud where
+  practical.
+- The injected incident is visible through the observability stack.
+
+Implementation notes:
+
+- Evaluate existing chaos tools before writing custom tooling.
+- Keep scenarios deterministic enough for demos and regression tests.
+- Store scenario definitions as code under the `chaos` subproject.
+
+Out of scope:
+
+- Broad chaos engineering coverage.
+- Destructive tests that risk persistent cloud resources or data.
+
+### Story 5: Build the multi-agent incident management system
+
+Goal:
+
+Build a multi-agent system that detects incidents, coordinates response, executes
+mitigation steps, and communicates status.
+
+Acceptance criteria:
+
+- The agent system runs inside the Kubernetes cluster.
+- An incident commander agent directs the response, delegates work, and owns
+  unassigned roles by default. It does not directly fix code.
+- An operations lead agent can inspect the system, run approved commands, and
+  apply mitigation or fixes.
+- A communications lead agent creates stakeholder and customer-facing status
+  updates.
+- When an alert or incident signal is detected, the agents create an incident
+  record and progress it through response states.
+- The system records decisions, actions, and status updates for later review.
+
+Implementation notes:
+
+- Start with a narrow incident loop before adding more autonomy.
+- Define which commands the operations lead is allowed to run.
+- Prefer explicit approvals or guardrails for destructive actions.
+- Keep the agent protocol observable so demos can show what each role did.
+
+Out of scope:
+
+- Fully autonomous production remediation.
+- Arbitrary shell access without guardrails.
+- Customer notification integrations beyond generated status updates.
+
+### Story 6: Demonstrate an end-to-end incident response
+
+Goal:
+
+Create a repeatable demo that proves the lab works from setup through incident
+resolution.
+
+Acceptance criteria:
+
+- A fresh checkout can run the documented setup path.
+- The demo deploys the cluster, applications, observability stack, chaos tooling,
+  and agents.
+- A named incident scenario can be injected.
+- The observability stack shows the incident.
+- The agents detect the incident, coordinate response, perform a mitigation, and
+  produce status updates.
+- The environment can be torn down after the demo.
+
+Implementation notes:
+
+- This story should reuse the earlier stories rather than add new components.
+- Capture the expected demo script as documentation.
+- Keep the first demo short and reliable.
+
+Out of scope:
+
+- Polished product UI.
+- Multiple incident scenarios in the first end-to-end demo.
