@@ -32,7 +32,7 @@ cluster.
 
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
-| 0.1 | Run the system locally on minikube | In progress | Initial Makefile-based minikube startup and minikube installer are implemented. |
+| 0.1 | Run the system locally on minikube | In progress | Initial Makefile-based minikube startup, minikube installer, and local driver dependency checks are implemented. |
 | 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
 | 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | 2 | Deploy sample applications and services with Helm | Planned | OpenTelemetry Astronomy Shop Demo is selected as the target app. |
@@ -68,6 +68,12 @@ Implementation notes:
   make install-minikube
   ```
 
+- Check and install the selected local minikube driver dependency with:
+
+  ```sh
+  make install-local-driver
+  ```
+
 - Start the local cluster with:
 
   ```sh
@@ -79,7 +85,7 @@ Implementation notes:
   ```sh
   make local-up \
     MINIKUBE_PROFILE=kuraudo-lab \
-    MINIKUBE_DRIVER=docker \
+    MINIKUBE_DRIVER=qemu2 \
     MINIKUBE_CPUS=4 \
     MINIKUBE_MEMORY=8192 \
     MINIKUBE_DISK_SIZE=40g
@@ -88,6 +94,9 @@ Implementation notes:
 - Optional parameters:
   - `MINIKUBE_KUBERNETES_VERSION`: passes `--kubernetes-version` to minikube.
   - `MINIKUBE_EXTRA_ARGS`: passes additional arguments to `minikube start`.
+
+- The default local driver is `qemu2`. Use `MINIKUBE_DRIVER=docker` only when
+  Docker Desktop or another Docker provider is installed and available on PATH.
 
 - Keep local resource requests small enough for a laptop.
 - Use the same Helm charts and manifests as the cloud path where practical.
