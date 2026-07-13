@@ -1,0 +1,38 @@
+# Local minikube overlay for the OpenTelemetry Astronomy Shop Demo.
+#
+# Keep this file as a thin overlay on top of the upstream chart. The goal is to
+# run the published demo locally, not to fork or remodel it.
+
+default:
+  replicas: 1
+
+components:
+  load-generator:
+    envOverrides:
+      - name: LOCUST_USERS
+        value: "2"
+      - name: LOCUST_SPAWN_RATE
+        value: "1"
+      - name: LOCUST_BROWSER_TRAFFIC_ENABLED
+        value: "false"
+    resources:
+      limits:
+        memory: 512Mi
+
+prometheus:
+  server:
+    retention: 1d
+    resources:
+      limits:
+        memory: 300Mi
+
+grafana:
+  # Avoid blocking local startup on an in-pod plugin download. Story 3 can
+  # re-enable the OpenSearch datasource plugin when observability is expanded.
+  plugins: []
+
+opensearch:
+  opensearchJavaOpts: "-Xms300m -Xmx300m"
+  resources:
+    limits:
+      memory: 900Mi

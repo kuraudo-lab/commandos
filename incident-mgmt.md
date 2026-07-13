@@ -35,7 +35,7 @@ cluster.
 | 0.1 | Run the system locally on minikube | Done | `make local-up` and `make local-status` are verified with the qemu2 driver. |
 | 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
 | 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
-| 2 | Deploy sample applications and services with Helm | Planned | OpenTelemetry Astronomy Shop Demo is selected as the target app. |
+| 2 | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm and `make apps-smoke` is verified locally. |
 | 3 | Install observability with Prometheus and LGTM | Planned | Not started. |
 | 4 | Add incident injection tooling | Planned | Not started. |
 | 5 | Build the multi-agent incident management system | Planned | Not started. |
@@ -105,6 +105,23 @@ Implementation notes:
 - Optional parameters:
   - `MINIKUBE_KUBERNETES_VERSION`: passes `--kubernetes-version` to minikube.
   - `MINIKUBE_EXTRA_ARGS`: passes additional arguments to `minikube start`.
+  - `MINIKUBE_HTTP_PROXY`: passes HTTP/HTTPS proxy settings into the minikube
+    container runtime for pulling images from inside the VM.
+  - `MINIKUBE_NO_PROXY`: overrides the no-proxy list passed into the minikube
+    container runtime.
+
+- If the host needs a local proxy for image pulls, use the host alias that is
+  reachable from inside the minikube VM instead of `127.0.0.1`:
+
+  ```sh
+  export https_proxy=http://127.0.0.1:7897
+  export http_proxy=http://127.0.0.1:7897
+  export all_proxy=socks5://127.0.0.1:7897
+
+  make local-up MINIKUBE_HTTP_PROXY=http://host.minikube.internal:7897
+  ```
+
+  `127.0.0.1` inside the minikube VM is the VM itself, not the macOS host.
 
 - The default local driver is `qemu2`. Use `MINIKUBE_DRIVER=docker` only when
   Docker Desktop or another Docker provider is installed and available on PATH.
@@ -209,6 +226,56 @@ Implementation notes:
 
 - Start from the upstream OpenTelemetry Demo Helm chart instead of creating a
   custom business application.
+- Install Helm with:
+
+  ```sh
+  make install-helm
+  ```
+
+- Deploy the local demo app stack with:
+
+  ```sh
+  make apps-up
+  ```
+
+- Check deployment status with:
+
+  ```sh
+  make apps-status
+  ```
+
+- Run smoke checks with:
+
+  ```sh
+  make apps-smoke
+  ```
+
+  This verifies the core rollouts, PostgreSQL, Valkey-compatible cart storage,
+  Kafka, Prometheus, Grafana, OpenSearch, and the frontend proxy routes.
+
+- The first local deployment may exceed the chart's Deployment progress
+  deadline while minikube pulls all demo images. If pods continue moving from
+  `ContainerCreating` to `Running`, wait for image pulls to finish and rerun
+  `make apps-up`; Helm upgrades are idempotent for this release.
+
+- Uninstall the demo app stack with:
+
+  ```sh
+  make apps-down
+  ```
+
+- Forward the demo frontend with:
+
+  ```sh
+  make apps-port-forward
+  ```
+
+- The initial local deployment uses
+  `open-telemetry/opentelemetry-demo` chart version `0.40.9` and the overlay at
+  `apps/opentelemetry-demo/values-local.yaml`.
+- The local overlay disables Grafana's OpenSearch datasource plugin preinstall
+  so local startup does not block on an in-pod plugin download. Story 3 can
+  re-enable or replace that integration when the observability stack is expanded.
 - Keep local settings light enough for minikube by reducing replicas, storage,
   retention, and resource requests.
 - Disable or shrink optional components if they make the local profile too

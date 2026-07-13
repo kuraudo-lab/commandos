@@ -5,10 +5,23 @@ MINIKUBE_MEMORY ?= 8192
 MINIKUBE_DISK_SIZE ?= 40g
 MINIKUBE_KUBERNETES_VERSION ?=
 MINIKUBE_EXTRA_ARGS ?=
+MINIKUBE_HTTP_PROXY ?=
+MINIKUBE_HTTPS_PROXY ?= $(MINIKUBE_HTTP_PROXY)
+MINIKUBE_NO_PROXY ?= localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.svc,.cluster.local
+APP_NAMESPACE ?= otel-demo
+OTEL_DEMO_RELEASE ?= otel-demo
+OTEL_DEMO_CHART ?= open-telemetry/opentelemetry-demo
+OTEL_DEMO_CHART_VERSION ?= 0.40.9
+OTEL_DEMO_VALUES ?= apps/opentelemetry-demo/values-local.yaml
+HELM_WAIT_TIMEOUT ?= 30m
 
 KUBERNETES_VERSION_ARG := $(if $(MINIKUBE_KUBERNETES_VERSION),--kubernetes-version=$(MINIKUBE_KUBERNETES_VERSION),)
+MINIKUBE_HTTP_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env HTTP_PROXY=$(MINIKUBE_HTTP_PROXY) --docker-env http_proxy=$(MINIKUBE_HTTP_PROXY),)
+MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PROXY=$(MINIKUBE_HTTPS_PROXY) --docker-env https_proxy=$(MINIKUBE_HTTPS_PROXY),)
+MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
+MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
 
-.PHONY: help install-minikube install-local-driver check-local-tools check-driver-tools local-up local-status local-down
+.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-up local-status local-down apps-up apps-status apps-smoke apps-down apps-port-forward
 
 help:
 	@echo "Kuraudo Lab local workflows"
@@ -16,9 +29,15 @@ help:
 	@echo "Targets:"
 	@echo "  make install-minikube  Check and install minikube"
 	@echo "  make install-local-driver  Check and install the selected minikube driver dependency"
+	@echo "  make install-helm      Install Helm"
 	@echo "  make local-up      Start the local minikube cluster"
 	@echo "  make local-status  Show local minikube cluster status"
 	@echo "  make local-down    Delete the local minikube cluster"
+	@echo "  make apps-up       Deploy the OpenTelemetry Demo"
+	@echo "  make apps-status   Show OpenTelemetry Demo status"
+	@echo "  make apps-smoke    Run basic OpenTelemetry Demo smoke checks"
+	@echo "  make apps-down     Uninstall the OpenTelemetry Demo"
+	@echo "  make apps-port-forward  Forward the demo frontend to localhost:8080"
 	@echo ""
 	@echo "Parameters:"
 	@echo "  MINIKUBE_PROFILE=$(MINIKUBE_PROFILE)"
@@ -28,6 +47,13 @@ help:
 	@echo "  MINIKUBE_DISK_SIZE=$(MINIKUBE_DISK_SIZE)"
 	@echo "  MINIKUBE_KUBERNETES_VERSION=$(MINIKUBE_KUBERNETES_VERSION)"
 	@echo "  MINIKUBE_EXTRA_ARGS=$(MINIKUBE_EXTRA_ARGS)"
+	@echo "  MINIKUBE_HTTP_PROXY=$(MINIKUBE_HTTP_PROXY)"
+	@echo "  MINIKUBE_HTTPS_PROXY=$(MINIKUBE_HTTPS_PROXY)"
+	@echo "  MINIKUBE_NO_PROXY=$(MINIKUBE_NO_PROXY)"
+	@echo "  APP_NAMESPACE=$(APP_NAMESPACE)"
+	@echo "  OTEL_DEMO_RELEASE=$(OTEL_DEMO_RELEASE)"
+	@echo "  OTEL_DEMO_CHART_VERSION=$(OTEL_DEMO_CHART_VERSION)"
+	@echo "  HELM_WAIT_TIMEOUT=$(HELM_WAIT_TIMEOUT)"
 
 install-minikube:
 	./scripts/install-minikube.sh
@@ -35,9 +61,19 @@ install-minikube:
 install-local-driver:
 	MINIKUBE_DRIVER=$(MINIKUBE_DRIVER) ./scripts/install-local-driver.sh
 
+install-helm:
+	./scripts/install-helm.sh
+
 check-local-tools:
 	@command -v minikube >/dev/null || { echo "minikube is required"; exit 1; }
 	@command -v kubectl >/dev/null || { echo "kubectl is required"; exit 1; }
+
+check-helm-tools: check-local-tools
+	@command -v helm >/dev/null || { echo "helm is required. Run: make install-helm"; exit 1; }
+
+helm-repos: check-helm-tools
+	helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts || true
+	helm repo update open-telemetry
 
 check-driver-tools:
 	@if [ "$(MINIKUBE_DRIVER)" = "docker" ] && ! command -v docker >/dev/null; then \
@@ -58,7 +94,7 @@ check-driver-tools:
 
 local-up: check-local-tools check-driver-tools
 	@echo "Starting minikube profile '$(MINIKUBE_PROFILE)' with driver '$(MINIKUBE_DRIVER)'"
-	minikube start --profile=$(MINIKUBE_PROFILE) --driver=$(MINIKUBE_DRIVER) --cpus=$(MINIKUBE_CPUS) --memory=$(MINIKUBE_MEMORY) --disk-size=$(MINIKUBE_DISK_SIZE) $(KUBERNETES_VERSION_ARG) $(MINIKUBE_EXTRA_ARGS)
+	minikube start --profile=$(MINIKUBE_PROFILE) --driver=$(MINIKUBE_DRIVER) --cpus=$(MINIKUBE_CPUS) --memory=$(MINIKUBE_MEMORY) --disk-size=$(MINIKUBE_DISK_SIZE) $(KUBERNETES_VERSION_ARG) $(MINIKUBE_PROXY_ARGS) $(MINIKUBE_EXTRA_ARGS)
 	minikube profile $(MINIKUBE_PROFILE)
 	kubectl config use-context $(MINIKUBE_PROFILE)
 
@@ -70,3 +106,25 @@ local-down:
 	@command -v minikube >/dev/null || { echo "minikube is required"; exit 1; }
 	@echo "Deleting minikube profile '$(MINIKUBE_PROFILE)'"
 	minikube delete --profile=$(MINIKUBE_PROFILE)
+
+apps-up: helm-repos
+	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
+		--version $(OTEL_DEMO_CHART_VERSION) \
+		--namespace $(APP_NAMESPACE) \
+		--create-namespace \
+		--values $(OTEL_DEMO_VALUES) \
+		--wait \
+		--timeout $(HELM_WAIT_TIMEOUT)
+
+apps-status: check-helm-tools
+	helm status $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE)
+	kubectl get pods,svc --namespace $(APP_NAMESPACE)
+
+apps-smoke: check-local-tools
+	APP_NAMESPACE=$(APP_NAMESPACE) ./scripts/smoke-opentelemetry-demo.sh
+
+apps-down: check-helm-tools
+	helm uninstall $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE) --ignore-not-found
+
+apps-port-forward: check-local-tools
+	kubectl port-forward --namespace $(APP_NAMESPACE) svc/frontend-proxy 8080:8080
