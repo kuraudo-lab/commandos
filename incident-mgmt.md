@@ -32,7 +32,7 @@ cluster.
 
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
-| 0.1 | Run the system locally on minikube | In progress | Initial Makefile-based minikube startup is implemented. |
+| 0.1 | Run the system locally on minikube | In progress | Initial Makefile-based minikube startup and minikube installer are implemented. |
 | 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
 | 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | 2 | Deploy sample applications and services with Helm | Planned | OpenTelemetry Astronomy Shop Demo is selected as the target app. |
@@ -61,6 +61,12 @@ Acceptance criteria:
 - The local setup is documented well enough for a fresh checkout.
 
 Implementation notes:
+
+- Check and install minikube with:
+
+  ```sh
+  make install-minikube
+  ```
 
 - Start the local cluster with:
 

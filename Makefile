@@ -8,12 +8,13 @@ MINIKUBE_EXTRA_ARGS ?=
 
 KUBERNETES_VERSION_ARG := $(if $(MINIKUBE_KUBERNETES_VERSION),--kubernetes-version=$(MINIKUBE_KUBERNETES_VERSION),)
 
-.PHONY: help check-local-tools local-up local-status local-down
+.PHONY: help install-minikube check-local-tools local-up local-status local-down
 
 help:
 	@echo "Kuraudo Lab local workflows"
 	@echo ""
 	@echo "Targets:"
+	@echo "  make install-minikube  Check and install minikube"
 	@echo "  make local-up      Start the local minikube cluster"
 	@echo "  make local-status  Show local minikube cluster status"
 	@echo "  make local-down    Delete the local minikube cluster"
@@ -26,6 +27,9 @@ help:
 	@echo "  MINIKUBE_DISK_SIZE=$(MINIKUBE_DISK_SIZE)"
 	@echo "  MINIKUBE_KUBERNETES_VERSION=$(MINIKUBE_KUBERNETES_VERSION)"
 	@echo "  MINIKUBE_EXTRA_ARGS=$(MINIKUBE_EXTRA_ARGS)"
+
+install-minikube:
+	./scripts/install-minikube.sh
 
 check-local-tools:
 	@command -v minikube >/dev/null || { echo "minikube is required"; exit 1; }
