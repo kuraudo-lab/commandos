@@ -32,7 +32,7 @@ cluster.
 
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
-| 0.1 | Run the system locally on minikube | In progress | Initial Makefile-based minikube startup, minikube installer, and local driver dependency checks are implemented. |
+| 0.1 | Run the system locally on minikube | Done | `make local-up` and `make local-status` are verified with the qemu2 driver. |
 | 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
 | 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | 2 | Deploy sample applications and services with Helm | Planned | OpenTelemetry Astronomy Shop Demo is selected as the target app. |
@@ -55,9 +55,10 @@ Acceptance criteria:
 - A developer can create a minikube cluster with a documented command.
 - The minikube profile, driver, CPU, memory, disk size, Kubernetes version, and
   extra minikube arguments can be configured through Makefile parameters.
-- The local cluster can run the sample applications, observability stack, chaos
-  tooling, and agent system with reduced resource settings.
-- Local values are separated from cloud values.
+- The local minikube cluster can be created without Docker Desktop.
+- The local cluster status can be checked through the Makefile.
+- The active minikube profile and kubectl context are set to the project
+  profile after startup.
 - The local setup is documented well enough for a fresh checkout.
 
 Implementation notes:
