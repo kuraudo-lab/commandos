@@ -80,6 +80,16 @@ Implementation notes:
   make local-up
   ```
 
+- Check the local cluster with:
+
+  ```sh
+  make local-status
+  ```
+
+  The `local-up` target sets both the active minikube profile and kubectl
+  context to `kuraudo-lab`. If diagnosing manually, prefer
+  `minikube status --profile=kuraudo-lab` over bare `minikube status`.
+
 - Override minikube startup parameters when needed:
 
   ```sh

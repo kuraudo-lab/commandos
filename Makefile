@@ -59,6 +59,7 @@ check-driver-tools:
 local-up: check-local-tools check-driver-tools
 	@echo "Starting minikube profile '$(MINIKUBE_PROFILE)' with driver '$(MINIKUBE_DRIVER)'"
 	minikube start --profile=$(MINIKUBE_PROFILE) --driver=$(MINIKUBE_DRIVER) --cpus=$(MINIKUBE_CPUS) --memory=$(MINIKUBE_MEMORY) --disk-size=$(MINIKUBE_DISK_SIZE) $(KUBERNETES_VERSION_ARG) $(MINIKUBE_EXTRA_ARGS)
+	minikube profile $(MINIKUBE_PROFILE)
 	kubectl config use-context $(MINIKUBE_PROFILE)
 
 local-status: check-local-tools
