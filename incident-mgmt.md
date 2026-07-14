@@ -351,6 +351,15 @@ Implementation notes:
 
   Then open `http://localhost:3000` and log in with `admin` / `admin`.
 
+- To open both the demo app and the Story 3 Grafana with one command, run:
+
+  ```sh
+  make local-port-forward
+  ```
+
+  This forwards the demo frontend to `http://localhost:8080` and Grafana to
+  `http://localhost:3000`. Press `Ctrl-C` to stop both forwards.
+
 - The Story 3 Grafana is separate from the Grafana bundled inside the
   OpenTelemetry Demo. Use the Story 3 Grafana for incident-management views.
 
