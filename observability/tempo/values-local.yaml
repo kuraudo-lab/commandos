@@ -1,0 +1,32 @@
+replicas: 1
+
+tempo:
+  reportingEnabled: false
+  retention: 24h
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  memBallastSizeMbs: 128
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/traces
+      wal:
+        path: /var/tempo/wal
+  metricsGenerator:
+    enabled: true
+    remoteWriteUrl: http://observability-prometheus-server/api/v1/write
+    processor:
+      service_graphs: {}
+      span_metrics: {}
+    storage:
+      path: /var/tempo/metrics
+    traces_storage:
+      path: /var/tempo/traces
+
+persistence:
+  enabled: false

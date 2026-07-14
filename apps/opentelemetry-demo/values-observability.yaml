@@ -1,0 +1,23 @@
+# Overlay used by Story 3 to forward OpenTelemetry Demo telemetry into the
+# independent observability namespace.
+
+opentelemetry-collector:
+  config:
+    exporters:
+      otlp/observability:
+        endpoint: observability-otel-collector.observability.svc.cluster.local:4317
+        tls:
+          insecure: true
+    service:
+      pipelines:
+        traces:
+          processors: [memory_limiter, resourcedetection, resource, transform, batch]
+          exporters: [otlp/jaeger, otlp/observability, debug, spanmetrics]
+        metrics:
+          receivers: [otlp, kafkametrics, spanmetrics]
+          processors: [memory_limiter, resourcedetection, resource, batch]
+          exporters: [otlphttp/prometheus, otlp/observability, debug]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, resourcedetection, resource, batch]
+          exporters: [opensearch, otlp/observability, debug]

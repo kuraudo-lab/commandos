@@ -13,6 +13,29 @@ OTEL_DEMO_RELEASE ?= otel-demo
 OTEL_DEMO_CHART ?= open-telemetry/opentelemetry-demo
 OTEL_DEMO_CHART_VERSION ?= 0.40.9
 OTEL_DEMO_VALUES ?= apps/opentelemetry-demo/values-local.yaml
+OTEL_DEMO_OBSERVABILITY_VALUES ?= apps/opentelemetry-demo/values-observability.yaml
+OBS_NAMESPACE ?= observability
+OBS_HELM_WAIT_TIMEOUT ?= 20m
+LOKI_RELEASE ?= observability-loki
+LOKI_CHART ?= grafana/loki
+LOKI_CHART_VERSION ?= 7.0.0
+LOKI_VALUES ?= observability/loki/values-local.yaml
+TEMPO_RELEASE ?= observability-tempo
+TEMPO_CHART ?= grafana/tempo
+TEMPO_CHART_VERSION ?= 1.24.4
+TEMPO_VALUES ?= observability/tempo/values-local.yaml
+PROMETHEUS_RELEASE ?= observability-prometheus
+PROMETHEUS_CHART ?= prometheus-community/prometheus
+PROMETHEUS_CHART_VERSION ?= 29.17.0
+PROMETHEUS_VALUES ?= observability/prometheus/values-local.yaml
+OBS_COLLECTOR_RELEASE ?= observability-otel-collector
+OBS_COLLECTOR_CHART ?= open-telemetry/opentelemetry-collector
+OBS_COLLECTOR_CHART_VERSION ?= 0.165.0
+OBS_COLLECTOR_VALUES ?= observability/otel-collector/values-local.yaml
+GRAFANA_RELEASE ?= observability-grafana
+GRAFANA_CHART ?= grafana/grafana
+GRAFANA_CHART_VERSION ?= 10.5.15
+GRAFANA_VALUES ?= observability/grafana/values-local.yaml
 HELM_WAIT_TIMEOUT ?= 30m
 
 KUBERNETES_VERSION_ARG := $(if $(MINIKUBE_KUBERNETES_VERSION),--kubernetes-version=$(MINIKUBE_KUBERNETES_VERSION),)
@@ -21,7 +44,7 @@ MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PRO
 MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
 MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
 
-.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-up local-status local-down apps-up apps-status apps-smoke apps-down apps-port-forward
+.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-up local-status local-down apps-up apps-connect-observability apps-disconnect-observability apps-status apps-smoke apps-down apps-port-forward observability-up observability-status observability-smoke observability-down observability-port-forward
 
 help:
 	@echo "Kuraudo Lab local workflows"
@@ -38,6 +61,11 @@ help:
 	@echo "  make apps-smoke    Run basic OpenTelemetry Demo smoke checks"
 	@echo "  make apps-down     Uninstall the OpenTelemetry Demo"
 	@echo "  make apps-port-forward  Forward the demo frontend to localhost:8080"
+	@echo "  make observability-up  Deploy LGTM observability stack"
+	@echo "  make observability-status  Show LGTM observability status"
+	@echo "  make observability-smoke  Run LGTM observability smoke checks"
+	@echo "  make observability-down  Uninstall LGTM observability stack"
+	@echo "  make observability-port-forward  Forward Grafana to localhost:3000"
 	@echo ""
 	@echo "Parameters:"
 	@echo "  MINIKUBE_PROFILE=$(MINIKUBE_PROFILE)"
@@ -53,7 +81,9 @@ help:
 	@echo "  APP_NAMESPACE=$(APP_NAMESPACE)"
 	@echo "  OTEL_DEMO_RELEASE=$(OTEL_DEMO_RELEASE)"
 	@echo "  OTEL_DEMO_CHART_VERSION=$(OTEL_DEMO_CHART_VERSION)"
+	@echo "  OBS_NAMESPACE=$(OBS_NAMESPACE)"
 	@echo "  HELM_WAIT_TIMEOUT=$(HELM_WAIT_TIMEOUT)"
+	@echo "  OBS_HELM_WAIT_TIMEOUT=$(OBS_HELM_WAIT_TIMEOUT)"
 
 install-minikube:
 	./scripts/install-minikube.sh
@@ -73,7 +103,9 @@ check-helm-tools: check-local-tools
 
 helm-repos: check-helm-tools
 	helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts || true
-	helm repo update open-telemetry
+	helm repo add grafana https://grafana.github.io/helm-charts || true
+	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts || true
+	helm repo update open-telemetry grafana prometheus-community
 
 check-driver-tools:
 	@if [ "$(MINIKUBE_DRIVER)" = "docker" ] && ! command -v docker >/dev/null; then \
@@ -116,6 +148,18 @@ apps-up: helm-repos
 		--wait \
 		--timeout $(HELM_WAIT_TIMEOUT)
 
+apps-connect-observability: helm-repos
+	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
+		--version $(OTEL_DEMO_CHART_VERSION) \
+		--namespace $(APP_NAMESPACE) \
+		--create-namespace \
+		--values $(OTEL_DEMO_VALUES) \
+		--values $(OTEL_DEMO_OBSERVABILITY_VALUES) \
+		--wait \
+		--timeout $(HELM_WAIT_TIMEOUT)
+
+apps-disconnect-observability: apps-up
+
 apps-status: check-helm-tools
 	helm status $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE)
 	kubectl get pods,svc --namespace $(APP_NAMESPACE)
@@ -128,3 +172,54 @@ apps-down: check-helm-tools
 
 apps-port-forward: check-local-tools
 	kubectl port-forward --namespace $(APP_NAMESPACE) svc/frontend-proxy 8080:8080
+
+observability-up: helm-repos
+	kubectl create namespace $(OBS_NAMESPACE) --dry-run=client -o yaml | kubectl apply -f -
+	helm upgrade --install $(LOKI_RELEASE) $(LOKI_CHART) \
+		--version $(LOKI_CHART_VERSION) \
+		--namespace $(OBS_NAMESPACE) \
+		--values $(LOKI_VALUES) \
+		--wait \
+		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	helm upgrade --install $(TEMPO_RELEASE) $(TEMPO_CHART) \
+		--version $(TEMPO_CHART_VERSION) \
+		--namespace $(OBS_NAMESPACE) \
+		--values $(TEMPO_VALUES) \
+		--wait \
+		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	helm upgrade --install $(PROMETHEUS_RELEASE) $(PROMETHEUS_CHART) \
+		--version $(PROMETHEUS_CHART_VERSION) \
+		--namespace $(OBS_NAMESPACE) \
+		--values $(PROMETHEUS_VALUES) \
+		--wait \
+		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	helm upgrade --install $(OBS_COLLECTOR_RELEASE) $(OBS_COLLECTOR_CHART) \
+		--version $(OBS_COLLECTOR_CHART_VERSION) \
+		--namespace $(OBS_NAMESPACE) \
+		--values $(OBS_COLLECTOR_VALUES) \
+		--wait \
+		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	helm upgrade --install $(GRAFANA_RELEASE) $(GRAFANA_CHART) \
+		--version $(GRAFANA_CHART_VERSION) \
+		--namespace $(OBS_NAMESPACE) \
+		--values $(GRAFANA_VALUES) \
+		--wait \
+		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	$(MAKE) apps-connect-observability
+
+observability-status: check-helm-tools
+	helm list --namespace $(OBS_NAMESPACE)
+	kubectl get pods,svc,cm --namespace $(OBS_NAMESPACE)
+
+observability-smoke: check-local-tools
+	OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/smoke-observability.sh
+
+observability-down: check-helm-tools apps-disconnect-observability
+	helm uninstall $(GRAFANA_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+	helm uninstall $(OBS_COLLECTOR_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+	helm uninstall $(PROMETHEUS_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+	helm uninstall $(TEMPO_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+	helm uninstall $(LOKI_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+
+observability-port-forward: check-local-tools
+	kubectl port-forward --namespace $(OBS_NAMESPACE) svc/$(GRAFANA_RELEASE) 3000:80

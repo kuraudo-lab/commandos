@@ -1,0 +1,83 @@
+alertmanager:
+  enabled: false
+
+kube-state-metrics:
+  enabled: false
+
+prometheus-node-exporter:
+  enabled: false
+
+prometheus-pushgateway:
+  enabled: false
+
+server:
+  extraFlags:
+    - web.enable-otlp-receiver
+    - web.enable-remote-write-receiver
+    - enable-feature=exemplar-storage
+  retention: 1d
+  persistentVolume:
+    enabled: false
+  service:
+    servicePort: 80
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  otlp:
+    keep_identifying_resource_attributes: true
+    promote_resource_attributes:
+      - service.name
+      - service.namespace
+      - service.version
+      - k8s.namespace.name
+      - k8s.pod.name
+      - k8s.deployment.name
+      - k8s.statefulset.name
+      - k8s.container.name
+      - k8s.node.name
+      - deployment.environment.name
+
+serverFiles:
+  alerting_rules.yml:
+    groups:
+      - name: kuraudo-lab-incident-signals
+        rules:
+          - alert: KuraudoOtelDemoTelemetryMissing
+            expr: absent_over_time({__name__=~"http_.*|rpc_.*|kafka_.*", service_namespace="otel-demo"}[10m])
+            for: 2m
+            labels:
+              severity: warning
+              scenario: telemetry
+            annotations:
+              summary: "OTel demo telemetry is missing"
+              description: "No OpenTelemetry demo service telemetry has arrived for 10 minutes."
+          - alert: KuraudoCheckoutOrPaymentHighLatency
+            expr: histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_duration_milliseconds_bucket{service_namespace="otel-demo", service_name=~"checkout|payment"}[5m]))) > 1000
+            for: 2m
+            labels:
+              severity: warning
+              scenario: checkout-payment-latency
+            annotations:
+              summary: "Checkout or payment latency is high"
+              description: "The p95 HTTP server duration for checkout/payment is above 1s."
+          - alert: KuraudoPostgresTelemetryMissing
+            expr: absent_over_time({__name__=~"postgresql_.*", service_namespace="otel-demo"}[10m])
+            for: 2m
+            labels:
+              severity: warning
+              scenario: postgresql
+            annotations:
+              summary: "PostgreSQL telemetry is missing"
+              description: "The PostgreSQL receiver has not reported metrics for 10 minutes."
+          - alert: KuraudoValkeyTelemetryMissing
+            expr: absent_over_time({__name__=~"redis_.*|valkey_.*", service_namespace="otel-demo"}[10m])
+            for: 2m
+            labels:
+              severity: warning
+              scenario: cart-storage
+            annotations:
+              summary: "Cart storage telemetry is missing"
+              description: "The Redis/Valkey receiver has not reported metrics for 10 minutes."

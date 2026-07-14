@@ -36,7 +36,7 @@ cluster.
 | 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
 | 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | 2 | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm and `make apps-smoke` is verified locally. |
-| 3 | Install observability with Prometheus and LGTM | Planned | Not started. |
+| 3 | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, and an OTel collector; `make observability-smoke` is verified. Local metrics use Prometheus rather than Mimir to fit the minikube profile. |
 | 4 | Add incident injection tooling | Planned | Not started. |
 | 5 | Build the multi-agent incident management system | Planned | Not started. |
 | 6 | Demonstrate an end-to-end incident response | Planned | Not started. |
@@ -308,11 +308,95 @@ Acceptance criteria:
 
 Implementation notes:
 
+- Deploy the local observability stack with:
+
+  ```sh
+  make observability-up
+  ```
+
+  This creates the independent `observability` namespace and deploys:
+  - Loki with the official Grafana Loki Helm chart in single-binary mode.
+  - Tempo with the official Grafana Tempo Helm chart in single-binary mode.
+  - Prometheus with the official Prometheus Community Helm chart.
+  - An OpenTelemetry Collector gateway/daemonset with the official
+    OpenTelemetry Collector Helm chart.
+  - Grafana with the official Grafana Helm chart.
+
+- Check observability status with:
+
+  ```sh
+  make observability-status
+  ```
+
+- Run observability smoke checks with:
+
+  ```sh
+  make observability-smoke
+  ```
+
+  The smoke test verifies component rollouts, Grafana/Prometheus/Loki/Tempo
+  health endpoints, Prometheus query API, Loki labels API, Tempo search API, and
+  Grafana datasource provisioning.
+
+- Access the Story 3 Grafana instance with:
+
+  ```sh
+  make observability-port-forward
+  ```
+
+  Then open `http://localhost:3000` and log in with `admin` / `admin`.
+
+- The Story 3 Grafana is separate from the Grafana bundled inside the
+  OpenTelemetry Demo. Use the Story 3 Grafana for incident-management views.
+
+- The local profile uses Prometheus as the metrics backend instead of Mimir.
+  Full distributed Mimir is a better fit for the later cloud profile; on the
+  current laptop-sized minikube profile it adds too many components for the
+  demo's risk/benefit. Grafana is provisioned so the metrics datasource remains
+  Prometheus-compatible and can be swapped to Mimir later.
+
+- The local OpenTelemetry Demo is connected to the observability namespace with:
+
+  ```sh
+  make apps-connect-observability
+  ```
+
+  This applies `apps/opentelemetry-demo/values-observability.yaml`, which
+  forwards demo collector traces, metrics, and logs to
+  `observability-otel-collector.observability.svc.cluster.local:4317`.
+
+- Logs are also collected from Kubernetes pod log files by the observability
+  OpenTelemetry Collector and exported to Loki. Metrics are exported to the
+  Story 3 Prometheus OTLP receiver. Traces are exported to Tempo.
+
+- Dashboards are provisioned as code through
+  `observability/grafana/values-local.yaml`. The initial dashboard is
+  `Kuraudo Lab Incident Overview` under the `Kuraudo Lab` folder.
+
+- Alert rules are provisioned as Prometheus datasource-managed rules through
+  `observability/prometheus/values-local.yaml`. They do not configure any
+  receiver yet; they are intended to be visible in Grafana and to provide a
+  stable interface for the later agentic incident-management system.
+
+- Tear down the observability stack with:
+
+  ```sh
+  make observability-down
+  ```
+
+  This first reconnects the OpenTelemetry Demo to its local-only values and then
+  uninstalls the Story 3 observability releases.
+
 - Use Helm charts for Prometheus and LGTM components.
 - Keep retention and resource usage low in the local profile.
 - Define dashboards and alert rules as code.
-- Decide whether agents query Grafana, Prometheus, Loki, Tempo, or a thin
-  internal adapter.
+- Current agent query surfaces for later stories:
+  - Grafana API for dashboards, datasource health, and alert-rule discovery.
+  - Prometheus API for metrics and datasource-managed alert states.
+  - Loki API for pod and application logs.
+  - Tempo API for trace search and trace detail.
+  - A thin internal adapter can still be added later if direct API access makes
+    agent behavior too coupled to vendor-specific APIs.
 
 Out of scope:
 
