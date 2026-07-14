@@ -44,7 +44,7 @@ MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PRO
 MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
 MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
 
-.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-up local-status local-down local-port-forward apps-up apps-connect-observability apps-disconnect-observability apps-status apps-smoke apps-down apps-port-forward observability-up observability-status observability-smoke observability-down observability-port-forward
+.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-ready local-up local-status local-down local-port-forward verify apps-up apps-connect-observability apps-disconnect-observability apps-status apps-smoke apps-down apps-port-forward observability-up observability-status observability-smoke observability-down observability-port-forward
 
 help:
 	@echo "Kuraudo Lab local workflows"
@@ -53,10 +53,12 @@ help:
 	@echo "  make install-minikube  Check and install minikube"
 	@echo "  make install-local-driver  Check and install the selected minikube driver dependency"
 	@echo "  make install-helm      Install Helm"
+	@echo "  make local-ready   Install tools, start minikube, deploy local demo, and verify"
 	@echo "  make local-up      Start the local minikube cluster"
 	@echo "  make local-status  Show local minikube cluster status"
 	@echo "  make local-down    Delete the local minikube cluster"
 	@echo "  make local-port-forward  Forward demo app and Grafana locally"
+	@echo "  make verify        Run local smoke checks"
 	@echo "  make apps-up       Deploy the OpenTelemetry Demo"
 	@echo "  make apps-status   Show OpenTelemetry Demo status"
 	@echo "  make apps-smoke    Run basic OpenTelemetry Demo smoke checks"
@@ -108,6 +110,14 @@ helm-repos: check-helm-tools
 	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts || true
 	helm repo update open-telemetry grafana prometheus-community
 
+local-ready:
+	$(MAKE) install-minikube
+	$(MAKE) install-local-driver
+	$(MAKE) install-helm
+	$(MAKE) local-up
+	$(MAKE) observability-up
+	$(MAKE) verify
+
 check-driver-tools:
 	@if [ "$(MINIKUBE_DRIVER)" = "docker" ] && ! command -v docker >/dev/null; then \
 		echo "docker driver selected but docker is not on PATH."; \
@@ -142,6 +152,8 @@ local-down:
 
 local-port-forward: check-local-tools
 	APP_NAMESPACE=$(APP_NAMESPACE) OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/port-forward-local.sh
+
+verify: apps-smoke observability-smoke
 
 apps-up: helm-repos
 	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \

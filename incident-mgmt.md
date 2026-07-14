@@ -7,6 +7,64 @@ cloud demonstrations. It should deploy sample services, observability tooling,
 incident injection tools, and a multi-agent incident response system in the same
 cluster.
 
+## Demo
+
+Use this local pipeline when you want the current demo to be fully ready on
+minikube.
+
+If your network needs the local proxy, export it first:
+
+```sh
+export https_proxy=http://127.0.0.1:7897
+export http_proxy=http://127.0.0.1:7897
+export all_proxy=socks5://127.0.0.1:7897
+```
+
+Build or update the full local demo with one command:
+
+```sh
+make local-ready MINIKUBE_HTTP_PROXY=http://host.minikube.internal:7897
+```
+
+This command runs the local setup as a single ordered pipeline:
+
+1. Checks or installs minikube.
+2. Checks or installs the selected minikube driver dependency.
+3. Checks or installs Helm.
+4. Starts the `kuraudo-lab` minikube profile.
+5. Deploys the independent `observability` namespace.
+6. Deploys the OpenTelemetry Demo in `otel-demo` and connects it to the
+   observability stack.
+7. Runs the demo and observability smoke checks.
+
+After `make local-ready` succeeds, open the demo and Grafana with:
+
+```sh
+make local-port-forward
+```
+
+Then use:
+
+- Demo app: `http://localhost:8080/`
+- Load Generator: `http://localhost:8080/loadgen/`
+- Feature Flags: `http://localhost:8080/feature/`
+- Grafana: `http://localhost:3000/` with `admin` / `admin`
+
+`make local-port-forward` is intentionally separate because it is a long-running
+foreground command. Press `Ctrl-C` to stop both forwards.
+
+To verify an already-running local demo without reinstalling or redeploying:
+
+```sh
+make verify
+```
+
+To tear down the local minikube lab:
+
+```sh
+make local-down
+```
+
 ## Requirements
 
 - The whole environment can be set up and torn down with one command to control
@@ -33,7 +91,7 @@ cluster.
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
 | 0.1 | Run the system locally on minikube | Done | `make local-up` and `make local-status` are verified with the qemu2 driver. |
-| 0.2 | Provide one-command workflows with Makefile targets | Planned | Basic local targets exist; full component orchestration is still pending. |
+| 0.2 | Provide one-command workflows with Makefile targets | In progress | Local orchestration is covered by `make local-ready`, `make verify`, `make local-port-forward`, and `make local-down`; cloud orchestration is still pending. |
 | 1 | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | 2 | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm and `make apps-smoke` is verified locally. |
 | 3 | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, and an OTel collector; `make observability-smoke` is verified. Local metrics use Prometheus rather than Mimir to fit the minikube profile. |
@@ -145,6 +203,8 @@ or selected components.
 Acceptance criteria:
 
 - `make local-up` starts the minikube-based lab.
+- `make local-ready` installs/checks local prerequisites, starts minikube,
+  deploys the demo and observability stack, and verifies the local demo.
 - `make local-down` removes the local lab resources.
 - `make cloud-up` provisions the Alibaba Cloud lab.
 - `make cloud-down` tears down cloud resources to control cost.
@@ -154,6 +214,16 @@ Acceptance criteria:
 
 Implementation notes:
 
+- Local demo pipeline:
+
+  ```sh
+  make local-ready MINIKUBE_HTTP_PROXY=http://host.minikube.internal:7897
+  make local-port-forward
+  ```
+
+- `make local-ready` intentionally does not run port-forwarding because
+  port-forwarding is a foreground access command, not a readiness step.
+- `make verify` runs both `apps-smoke` and `observability-smoke`.
 - Keep expensive cloud operations explicit.
 - Print the active environment and target cluster before destructive actions.
 - Use the Makefile as orchestration, not as the place for complex logic.
