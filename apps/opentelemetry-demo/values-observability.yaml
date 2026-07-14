@@ -1,6 +1,18 @@
 # Overlay used by Story 3 to forward OpenTelemetry Demo telemetry into the
 # independent observability namespace.
 
+grafana:
+  enabled: false
+
+prometheus:
+  enabled: false
+
+jaeger:
+  enabled: false
+
+opensearch:
+  enabled: false
+
 opentelemetry-collector:
   config:
     exporters:
@@ -12,12 +24,12 @@ opentelemetry-collector:
       pipelines:
         traces:
           processors: [memory_limiter, resourcedetection, resource, transform, batch]
-          exporters: [otlp/jaeger, otlp/observability, debug, spanmetrics]
+          exporters: [otlp/observability, debug, spanmetrics]
         metrics:
           receivers: [otlp, kafkametrics, spanmetrics]
           processors: [memory_limiter, resourcedetection, resource, batch]
-          exporters: [otlphttp/prometheus, otlp/observability, debug]
+          exporters: [otlp/observability, debug]
         logs:
           receivers: [otlp]
           processors: [memory_limiter, resourcedetection, resource, batch]
-          exporters: [opensearch, otlp/observability, debug]
+          exporters: [otlp/observability, debug]

@@ -276,6 +276,11 @@ Implementation notes:
 - The local overlay disables Grafana's OpenSearch datasource plugin preinstall
   so local startup does not block on an in-pod plugin download. Story 3 can
   re-enable or replace that integration when the observability stack is expanded.
+- When Story 3 observability is connected, the
+  `apps/opentelemetry-demo/values-observability.yaml` overlay disables the
+  OpenTelemetry Demo's bundled Grafana, Prometheus, Jaeger, and OpenSearch
+  components to avoid duplicate LGTM-style services and reduce local resource
+  usage.
 - Keep local settings light enough for minikube by reducing replicas, storage,
   retention, and resource requests.
 - Disable or shrink optional components if they make the local profile too
@@ -364,6 +369,13 @@ Implementation notes:
   This applies `apps/opentelemetry-demo/values-observability.yaml`, which
   forwards demo collector traces, metrics, and logs to
   `observability-otel-collector.observability.svc.cluster.local:4317`.
+
+- The same overlay disables the demo chart's bundled Grafana, Prometheus,
+  Jaeger, and OpenSearch. After Story 3 is deployed, the canonical observability
+  surfaces are the independent services in the `observability` namespace. This
+  removes four duplicate runtime components from `otel-demo` while keeping the
+  business services, PostgreSQL, Valkey-compatible cart storage, Kafka, load
+  generator, and frontend proxy running.
 
 - Logs are also collected from Kubernetes pod log files by the observability
   OpenTelemetry Collector and exported to Loki. Metrics are exported to the

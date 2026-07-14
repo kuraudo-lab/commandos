@@ -42,6 +42,27 @@ wait_for_url() {
   fail "$label did not return HTTP 200 at ${BASE_URL}${path}"
 }
 
+check_optional_url() {
+  path="$1"
+  label="$2"
+  status="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}${path}" || true)"
+  if [ "$status" = "200" ]; then
+    log "ok: optional $label returned HTTP 200"
+  else
+    log "skip: optional $label is not available in this deployment"
+  fi
+}
+
+rollout_if_present() {
+  kind="$1"
+  name="$2"
+  if kubectl get "$kind/$name" --namespace "$APP_NAMESPACE" >/dev/null 2>&1; then
+    kubectl rollout status "$kind/$name" --namespace "$APP_NAMESPACE" --timeout=120s
+  else
+    log "skip: optional $kind/$name is not installed"
+  fi
+}
+
 cleanup() {
   if [ "${PF_PID:-}" ]; then
     kill "$PF_PID" >/dev/null 2>&1 || true
@@ -54,10 +75,13 @@ require_cmd curl
 
 log "Checking OpenTelemetry Demo rollout in namespace '$APP_NAMESPACE'..."
 for deployment in \
-  frontend frontend-proxy load-generator checkout payment cart postgresql valkey-cart kafka prometheus grafana; do
+  frontend frontend-proxy load-generator checkout payment cart postgresql valkey-cart kafka; do
   kubectl rollout status "deployment/${deployment}" --namespace "$APP_NAMESPACE" --timeout=120s
 done
-kubectl rollout status statefulset/opensearch --namespace "$APP_NAMESPACE" --timeout=120s
+rollout_if_present deployment prometheus
+rollout_if_present deployment grafana
+rollout_if_present deployment jaeger
+rollout_if_present statefulset opensearch
 
 rm -f "$PF_LOG"
 kubectl port-forward --namespace "$APP_NAMESPACE" svc/frontend-proxy "${LOCAL_PORT}:8080" >"$PF_LOG" 2>&1 &
@@ -66,8 +90,8 @@ trap cleanup EXIT INT TERM
 
 wait_for_url "/" "Webstore"
 wait_for_url "/loadgen/" "Load Generator"
-wait_for_url "/grafana/" "Grafana"
-wait_for_url "/jaeger/ui/" "Jaeger UI"
 wait_for_url "/feature/" "Feature Flags UI"
+check_optional_url "/grafana/" "Grafana"
+check_optional_url "/jaeger/ui/" "Jaeger UI"
 
 log "OpenTelemetry Demo smoke checks passed."
