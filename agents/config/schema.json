@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kuraudo-lab.local/schemas/agent-system-config.json",
+  "title": "Kuraudo Agent System Configuration",
+  "type": "object",
+  "required": [
+    "version",
+    "system",
+    "data_sources",
+    "incident_storage",
+    "model_provider",
+    "observability",
+    "response_states",
+    "agent_roles",
+    "command_allowlists",
+    "approval_policy",
+    "incident_types"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "environment": {
+      "type": "string",
+      "minLength": 1
+    },
+    "system": {
+      "type": "object",
+      "required": ["name", "namespace", "default_environment"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "namespace": {"type": "string", "minLength": 1},
+        "default_environment": {"type": "string", "minLength": 1}
+      }
+    },
+    "data_sources": {
+      "type": "object",
+      "required": ["kubernetes", "prometheus", "grafana", "incident_scripts", "runbooks"],
+      "additionalProperties": false,
+      "properties": {
+        "kubernetes": {
+          "type": "object",
+          "required": ["enabled", "context", "namespaces", "resources"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "context": {"type": "string"},
+            "namespaces": {
+              "type": "object",
+              "required": ["applications", "observability", "agents"],
+              "additionalProperties": false,
+              "properties": {
+                "applications": {"type": "string", "minLength": 1},
+                "observability": {"type": "string", "minLength": 1},
+                "agents": {"type": "string", "minLength": 1}
+              }
+            },
+            "resources": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1},
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        },
+        "prometheus": {"$ref": "#/$defs/httpDataSource"},
+        "grafana": {
+          "type": "object",
+          "required": ["enabled", "base_url", "api_key_env"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "base_url": {"type": "string", "minLength": 1},
+            "api_key_env": {"type": "string", "minLength": 1}
+          }
+        },
+        "incident_scripts": {
+          "type": "object",
+          "required": ["inject", "recover"],
+          "additionalProperties": false,
+          "properties": {
+            "inject": {"type": "string", "minLength": 1},
+            "recover": {"type": "string", "minLength": 1}
+          }
+        },
+        "runbooks": {
+          "type": "object",
+          "required": ["paths"],
+          "additionalProperties": false,
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {"type": "string", "minLength": 1},
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
+    "incident_storage": {
+      "type": "object",
+      "required": ["type", "records_path", "reports_path", "git_sync"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"type": "string", "enum": ["markdown"]},
+        "records_path": {"type": "string", "minLength": 1},
+        "reports_path": {"type": "string", "minLength": 1},
+        "git_sync": {
+          "type": "object",
+          "required": ["enabled", "remote_url_env", "branch"],
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "remote_url_env": {"type": "string", "minLength": 1},
+            "branch": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    },
+    "model_provider": {
+      "type": "object",
+      "required": ["api", "base_url_env", "api_key_env", "default_model_env", "timeout_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "api": {"type": "string", "enum": ["openai-compatible"]},
+        "base_url_env": {"type": "string", "minLength": 1},
+        "api_key_env": {"type": "string", "minLength": 1},
+        "default_model_env": {"type": "string", "minLength": 1},
+        "timeout_seconds": {"type": "integer", "minimum": 1}
+      }
+    },
+    "cache": {
+      "type": "object",
+      "required": ["type", "ttl_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"type": "string", "enum": ["memory"]},
+        "ttl_seconds": {"type": "integer", "minimum": 1}
+      }
+    },
+    "observability": {
+      "type": "object",
+      "required": ["service_name", "otlp_endpoint", "log_level"],
+      "additionalProperties": false,
+      "properties": {
+        "service_name": {"type": "string", "minLength": 1},
+        "otlp_endpoint": {"type": "string", "minLength": 1},
+        "log_level": {"type": "string", "enum": ["debug", "info", "warning", "error"]}
+      }
+    },
+    "response_states": {
+      "type": "object",
+      "required": ["states", "initial", "terminal", "transitions"],
+      "additionalProperties": false,
+      "properties": {
+        "states": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "initial": {"type": "string", "minLength": 1},
+        "terminal": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "transitions": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/stateTransition"},
+          "minItems": 1
+        }
+      }
+    },
+    "agent_roles": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {"$ref": "#/$defs/agentRole"}
+    },
+    "command_allowlists": {
+      "type": "object",
+      "required": ["read_only", "write"],
+      "additionalProperties": false,
+      "properties": {
+        "read_only": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/commandRule"}
+        },
+        "write": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/writeCommandRule"}
+        }
+      }
+    },
+    "approval_policy": {
+      "type": "object",
+      "required": ["default_required_for_write", "preapproved_actions", "protected_actions"],
+      "additionalProperties": false,
+      "properties": {
+        "default_required_for_write": {"type": "boolean"},
+        "preapproved_actions": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        },
+        "protected_actions": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "uniqueItems": true
+        }
+      }
+    },
+    "incident_types": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/incidentType"},
+      "minItems": 1
+    }
+  },
+  "$defs": {
+    "httpDataSource": {
+      "type": "object",
+      "required": ["enabled", "base_url"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "base_url": {"type": "string", "minLength": 1}
+      }
+    },
+    "stateTransition": {
+      "type": "object",
+      "required": ["from", "to"],
+      "additionalProperties": false,
+      "properties": {
+        "from": {"type": "string", "minLength": 1},
+        "to": {"type": "string", "minLength": 1}
+      }
+    },
+    "agentRole": {
+      "type": "object",
+      "required": ["display_name", "responsibilities", "tools"],
+      "additionalProperties": false,
+      "properties": {
+        "display_name": {"type": "string", "minLength": 1},
+        "responsibilities": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1
+        },
+        "tools": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      }
+    },
+    "commandRule": {
+      "type": "object",
+      "required": ["id", "command", "args_prefix"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "args_prefix": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 1
+        }
+      }
+    },
+    "writeCommandRule": {
+      "type": "object",
+      "required": ["id", "command", "args_prefix", "requires_approval"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "command": {"type": "string", "minLength": 1},
+        "args_prefix": {
+          "type": "array",
+          "items": {"type": "string"},
+          "minItems": 1
+        },
+        "requires_approval": {"type": "boolean"}
+      }
+    },
+    "incidentType": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "severity",
+        "affected_service",
+        "signal",
+        "story4_incident",
+        "recovery_action",
+        "runbooks",
+        "default_roles"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "title": {"type": "string", "minLength": 1},
+        "severity": {"type": "string", "minLength": 1},
+        "affected_service": {"type": "string", "minLength": 1},
+        "signal": {
+          "type": "object",
+          "required": ["source", "alert_name"],
+          "additionalProperties": false,
+          "properties": {
+            "source": {"type": "string", "enum": ["manual", "prometheus", "grafana"]},
+            "alert_name": {"type": "string", "minLength": 1}
+          }
+        },
+        "story4_incident": {"type": "string", "minLength": 1},
+        "recovery_action": {"type": "string", "minLength": 1},
+        "runbooks": {
+          "type": "array",
+          "items": {"type": "string", "minLength": 1},
+          "minItems": 1
+        },
+        "default_roles": {
+          "type": "object",
+          "required": ["commander", "investigation", "operations", "communications", "scribe"],
+          "additionalProperties": false,
+          "properties": {
+            "commander": {"type": "string", "minLength": 1},
+            "investigation": {"type": "string", "minLength": 1},
+            "operations": {"type": "string", "minLength": 1},
+            "communications": {"type": "string", "minLength": 1},
+            "scribe": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    }
+  }
+}

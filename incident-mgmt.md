@@ -99,7 +99,7 @@ make local-down
 | [5](specs/stories/005-design-the-multi-agent-incident-management-system.md) | Design the multi-agent incident management system | Done | Functional definition reviewed and split into delivery stories 8-13. |
 | [6](specs/stories/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Planned | Not started. |
 | [7](specs/stories/007-support-ali-cloud.md) | Support Alibaba Cloud | Planned | Migration hardening story for all coding, optimization, and testing needed to move the local lab to Alibaba Cloud. |
-| [8](specs/stories/008-define-agent-system-configuration.md) | Define agent system configuration | Planned | New delivery story split from Story 5. |
+| [8](specs/stories/008-define-agent-system-configuration.md) | Define agent system configuration | Done | YAML config, schema, local overlay, runbook reference, and `make agent-config-validate` are verified with `uv` and Python 3.12. |
 | [9](specs/stories/009-define-incident-record-format.md) | Define incident record format | Planned | New delivery story split from Story 5. |
 | [10](specs/stories/010-build-incident-record-management-service.md) | Build incident record management service | Planned | New delivery story split from Story 5. |
 | [11](specs/stories/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Planned | New delivery story split from Story 5. |

@@ -1,0 +1,201 @@
+version: 1
+
+system:
+  name: kuraudo-agentic-incident-management
+  namespace: agents
+  default_environment: local
+
+data_sources:
+  kubernetes:
+    enabled: true
+    context: ""
+    namespaces:
+      applications: otel-demo
+      observability: observability
+      agents: agents
+    resources:
+      - pods
+      - deployments
+      - services
+      - endpoints
+      - events
+      - configmaps
+      - logs
+  prometheus:
+    enabled: true
+    base_url: http://observability-prometheus-server.observability.svc.cluster.local
+  grafana:
+    enabled: true
+    base_url: http://observability-grafana.observability.svc.cluster.local
+    api_key_env: GRAFANA_API_KEY
+  incident_scripts:
+    inject: chaos/incidents.sh
+    recover: chaos/recover-incidents.sh
+  runbooks:
+    paths:
+      - agents/runbooks
+
+incident_storage:
+  type: markdown
+  records_path: /data/incidents
+  reports_path: /data/reports
+  git_sync:
+    enabled: false
+    remote_url_env: INCIDENT_RECORDS_GIT_REMOTE
+    branch: main
+
+model_provider:
+  api: openai-compatible
+  base_url_env: OPENAI_BASE_URL
+  api_key_env: OPENAI_API_KEY
+  default_model_env: OPENAI_MODEL
+  timeout_seconds: 60
+
+cache:
+  type: memory
+  ttl_seconds: 600
+
+observability:
+  service_name: agentic-incident-management
+  otlp_endpoint: http://observability-otel-collector.observability.svc.cluster.local:4318
+  log_level: info
+
+response_states:
+  states:
+    - detected
+    - triaging
+    - mitigating
+    - monitoring
+    - resolved
+    - closed
+    - blocked
+  initial: detected
+  terminal:
+    - closed
+  transitions:
+    - from: detected
+      to: triaging
+    - from: triaging
+      to: mitigating
+    - from: triaging
+      to: blocked
+    - from: mitigating
+      to: monitoring
+    - from: mitigating
+      to: blocked
+    - from: monitoring
+      to: resolved
+    - from: monitoring
+      to: triaging
+    - from: resolved
+      to: closed
+    - from: blocked
+      to: triaging
+    - from: blocked
+      to: mitigating
+
+agent_roles:
+  incident_commander:
+    display_name: Incident Commander
+    responsibilities:
+      - own incident state transitions
+      - delegate work to other agent roles
+      - request human approval for protected actions
+    tools:
+      - incident_records
+      - role_queue
+      - approvals
+  investigation_lead:
+    display_name: Investigation Lead
+    responsibilities:
+      - inspect alerts and evidence
+      - summarize likely cause and confidence
+      - recommend next actions
+    tools:
+      - kubernetes_read
+      - prometheus_read
+      - grafana_read
+      - incident_records
+  operations_lead:
+    display_name: Operations Lead
+    responsibilities:
+      - run approved diagnostics
+      - execute approved recovery commands
+      - record command output and recovery evidence
+    tools:
+      - kubernetes_read
+      - approved_commands
+      - incident_records
+  communications_lead:
+    display_name: Communications Lead
+    responsibilities:
+      - draft internal status updates
+      - draft stakeholder-facing status updates
+      - keep messages aligned with known facts
+    tools:
+      - incident_records
+      - status_updates
+  scribe:
+    display_name: Scribe
+    responsibilities:
+      - maintain incident timeline
+      - record decisions and approvals
+      - prepare post-incident report material
+    tools:
+      - incident_records
+      - post_incident_reports
+
+command_allowlists:
+  read_only:
+    - id: kubectl-get
+      command: kubectl
+      args_prefix:
+        - get
+    - id: kubectl-describe
+      command: kubectl
+      args_prefix:
+        - describe
+    - id: kubectl-logs
+      command: kubectl
+      args_prefix:
+        - logs
+    - id: incident-status
+      command: chaos/incidents.sh
+      args_prefix:
+        - status
+    - id: recovery-status
+      command: chaos/recover-incidents.sh
+      args_prefix:
+        - status
+  write:
+    - id: recover-frontend-service-selector-invalid
+      command: chaos/recover-incidents.sh
+      args_prefix:
+        - recover
+        - frontend-service-selector-invalid
+      requires_approval: true
+
+approval_policy:
+  default_required_for_write: true
+  preapproved_actions: []
+  protected_actions:
+    - recover-frontend-service-selector-invalid
+
+incident_types:
+  - id: frontend-service-selector-invalid
+    title: Frontend proxy Service has no endpoints
+    severity: sev2
+    affected_service: frontend-proxy
+    signal:
+      source: manual
+      alert_name: FrontendProxyNoEndpoints
+    story4_incident: frontend-service-selector-invalid
+    recovery_action: recover-frontend-service-selector-invalid
+    runbooks:
+      - agents/runbooks/frontend-service-selector-invalid.md
+    default_roles:
+      commander: incident_commander
+      investigation: investigation_lead
+      operations: operations_lead
+      communications: communications_lead
+      scribe: scribe
