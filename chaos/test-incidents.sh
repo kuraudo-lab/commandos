@@ -7,24 +7,29 @@ INCIDENTS_SH="$SCRIPT_DIR/incidents.sh"
 run_incident() {
   local incident="$1"
   printf '\n== %s ==\n' "$incident"
-
-  set +e
   "$INCIDENTS_SH" inject "$incident"
-  local inject_status="$?"
   "$INCIDENTS_SH" status "$incident"
-  "$INCIDENTS_SH" recover "$incident"
-  local recover_status="$?"
-  "$INCIDENTS_SH" status "$incident"
-  set -e
-
-  if [ "$inject_status" -ne 0 ] || [ "$recover_status" -ne 0 ]; then
-    printf 'failed: %s inject=%s recover=%s\n' "$incident" "$inject_status" "$recover_status" >&2
-    exit 1
-  fi
 }
 
 main() {
-  "$INCIDENTS_SH" list
+  local target="${1:-}"
+
+  if [ -z "$target" ]; then
+    cat <<USAGE
+Usage:
+  chaos/test-incidents.sh <incident>
+  chaos/test-incidents.sh --all
+
+Incidents:
+USAGE
+    "$INCIDENTS_SH" list
+    exit 0
+  fi
+
+  if [ "$target" != "--all" ]; then
+    run_incident "$target"
+    exit 0
+  fi
 
   while IFS= read -r incident; do
     [ -n "$incident" ] || continue

@@ -79,11 +79,15 @@ Scripts:
 
 - `chaos/incidents.sh list`: list supported incident names.
 - `chaos/incidents.sh inject <incident>`: inject one incident.
-- `chaos/incidents.sh recover <incident>`: recover one incident.
 - `chaos/incidents.sh status <incident>`: inspect one incident.
-- `chaos/test-incidents.sh`: inject and recover every supported incident that
-  exists in the current local deployment; `ingress-delete` is skipped until the
-  deployment has an Ingress.
+- `chaos/recover-incidents.sh list`: list recoverable incident names.
+- `chaos/recover-incidents.sh recover <incident>`: recover one incident.
+- `chaos/recover-incidents.sh status <incident>`: inspect one incident from
+  the recovery side.
+- `chaos/test-incidents.sh <incident>`: inject one incident and show its status.
+- `chaos/test-incidents.sh --all`: inject every supported incident that exists
+  in the current local deployment; `ingress-delete` is skipped until the
+  deployment has an Ingress. This intentionally does not recover anything.
 
 Defaults:
 
