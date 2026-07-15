@@ -1,0 +1,40 @@
+# Story 12: Build incident management web UI
+
+Goal:
+
+Build the human operator UI for inspecting incidents, agent activity, approvals,
+and post-incident records.
+
+Scope:
+
+- Build a React UI using Tailwind and shadcn-style components.
+- Show active incidents and their current states.
+- Show agent assignments, current work, and recent actions.
+- Show incident timelines, decisions, evidence, command output, status updates,
+  and post-incident reports.
+- Allow a human operator to approve or reject proposed actions.
+- Allow a human operator to create a manual incident.
+- Allow a human operator to request a post-incident report.
+- Allow a human operator to close or reopen an incident.
+
+Acceptance criteria:
+
+- The UI lists active and closed incidents.
+- The UI shows a single incident detail view with timeline and agent activity.
+- The UI clearly displays pending approvals.
+- The UI can approve or reject a proposed recovery action.
+- The UI can display generated status updates and post-incident reports.
+- The UI can be used in the first end-to-end demo without direct API calls.
+
+Implementation notes:
+
+- Keep the UI operational and dense rather than marketing-oriented.
+- Prefer tables, timelines, status badges, and approval panels.
+- Make pending human actions obvious.
+- Do not require a polished production design for the first demo.
+
+Out of scope:
+
+- Customer-facing status page publishing.
+- Chat or paging integrations.
+- Full multi-user permission model.

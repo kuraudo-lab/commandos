@@ -96,6 +96,12 @@ make local-down
 | [2](specs/stories/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm and `make apps-smoke` is verified locally. |
 | [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, and an OTel collector; `make observability-smoke` is verified. Local metrics use Prometheus rather than Mimir to fit the minikube profile. |
 | [4](specs/stories/004-add-incident-injection-tooling.md) | Add incident injection tooling | Done | `chaos/incidents.sh` implements script-first incident injection and recovery; `chaos/test-incidents.sh` is verified locally. |
-| [5](specs/stories/005-build-the-multi-agent-incident-management-system.md) | Build the multi-agent incident management system | Planned | Functional definition is expanded; implementation not started. |
+| [5](specs/stories/005-design-the-multi-agent-incident-management-system.md) | Design the multi-agent incident management system | Done | Functional definition reviewed and split into delivery stories 8-13. |
 | [6](specs/stories/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Planned | Not started. |
 | [7](specs/stories/007-support-ali-cloud.md) | Support Alibaba Cloud | Planned | Migration hardening story for all coding, optimization, and testing needed to move the local lab to Alibaba Cloud. |
+| [8](specs/stories/008-define-agent-system-configuration.md) | Define agent system configuration | Planned | New delivery story split from Story 5. |
+| [9](specs/stories/009-define-incident-record-format.md) | Define incident record format | Planned | New delivery story split from Story 5. |
+| [10](specs/stories/010-build-incident-record-management-service.md) | Build incident record management service | Planned | New delivery story split from Story 5. |
+| [11](specs/stories/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Planned | New delivery story split from Story 5. |
+| [12](specs/stories/012-build-incident-management-web-ui.md) | Build incident management web UI | Planned | New delivery story split from Story 5. |
+| [13](specs/stories/013-deploy-and-verify-the-agent-system.md) | Deploy and verify the agent system | Planned | New delivery story split from Story 5. |

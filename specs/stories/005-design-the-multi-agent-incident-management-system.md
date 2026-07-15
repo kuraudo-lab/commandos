@@ -1,4 +1,4 @@
-# Story 5: Build the multi-agent incident management system
+# Story 5: Design the multi-agent incident management system
 
 Goal:
 
@@ -211,15 +211,43 @@ The first implementation should support one reliable end-to-end flow:
 
 ## Open Questions
 
-- Which runtime should host the agents: one service with multiple logical
-  roles, separate deployments per role, or a workflow engine plus workers?
-- Which durable store should hold incident records for the demo: PostgreSQL,
-  SQLite on a PVC, or a Kubernetes-native resource?
-- Should approvals be handled through a simple web UI, API endpoint, CLI, or
-  Kubernetes custom resource?
-- Should alert ingestion pull from Grafana/Prometheus APIs or receive webhook
-  notifications?
-- Which Story 4 incident should be the first supported end-to-end scenario?
+- Which exact OpenAI-compatible model provider should be used for the default
+  local and cloud demo?
+- Which external git repository should receive incident record syncs?
+- Which authentication mode should protect the operator UI in the cloud demo?
+
+## Design Review
+
+Reviewed gaps:
+
+- The design now separates incident injection from recovery, so the agent system
+  should call `chaos/recover-incidents.sh` only after approval. It should not
+  call `chaos/incidents.sh` as part of mitigation.
+- The Delivery Plan covered configuration, records, backend, agents, and UI,
+  but did not explicitly cover Kubernetes packaging, RBAC, smoke tests, and
+  observability of the agent system itself. That is now split into a dedicated
+  delivery story.
+- The first implementation needs deterministic behavior more than broad
+  autonomy. The MVP should use one process with logical roles and a shared queue
+  before considering separate deployments or a workflow engine.
+- Markdown incident records on a PVC are acceptable for the demo, but concurrent
+  updates must go through an append-only service API so agents do not write the
+  files directly.
+- Approval should be API-backed and visible in the web UI. CLI approval can be
+  added later, but should not be the primary interface for the demo.
+- Alert ingestion should support manual incident creation first and then
+  polling or receiving pre-configured Grafana/Prometheus alert state.
+- The first end-to-end incident should use a low-risk, fully recoverable Story 4
+  scenario such as `frontend-service-selector-invalid`.
+
+Delivery stories created from this design:
+
+- [Story 8: Define agent system configuration](008-define-agent-system-configuration.md)
+- [Story 9: Define incident record format](009-define-incident-record-format.md)
+- [Story 10: Build incident record management service](010-build-incident-record-management-service.md)
+- [Story 11: Build multi-agent orchestrator](011-build-multi-agent-orchestrator.md)
+- [Story 12: Build incident management web UI](012-build-incident-management-web-ui.md)
+- [Story 13: Deploy and verify the agent system](013-deploy-and-verify-the-agent-system.md)
 
 ## Out of Scope
 
@@ -229,3 +257,66 @@ The first implementation should support one reliable end-to-end flow:
 - General-purpose ticketing, paging, or chat integrations.
 - Automated code changes or application redeployments.
 - Multi-tenant incident management.
+
+## Delivery Plan
+
+This original delivery plan has been reviewed and split into Stories 8-13. Keep
+this section as the design source for those stories.
+
+- Implement the configuration file.
+  - Key decisions:
+    - Use YAML.
+  - ACC: The system can read a configuration file that defines data sources,
+    incident types, state machine, agent roles, command allowlists and the other
+    system-wide configs (like data store, cache, etc.)
+
+- Implement the incident record format.
+  - Key decisions:
+    - Every update should start with a timestamp and the agent role that made
+      the update.
+    - The title of the incident should start with the timestamp of the first
+      signal received and its type, e.g.
+      `2024-06-01T12:00:00-frontend-outage`.
+  - ACC:
+    - The incident record format is defined and is demonstrated to be working
+      by manually walking through the incident lifecycle and showing that the
+      record is able to document everything.
+
+- Implement the incident record management service.
+  - Key decisions:
+    - The incident record is stored in Markdown format into a dedicated folder
+      mounted to a PVC.
+    - The incident record can be updated by the agents and the updates are persisted.
+    - Implement an update hook to sync the incident record to an external
+      store. In our implementation, every update is eventually committed and
+      pushed to a remote git repository.
+    - Besides record-level CRUD APIs, the service should also provide an
+      append-only API for the agents to append their updates to the incident
+      record, with careful handling for concurrent updates.
+    - Use Python FastAPI.
+  - ACC:
+    - The backend service that provides CRUD APIs for the incident records
+      should be ready so that agents and the frontend are able to consume it.
+
+- Implement the multi-agent system.
+  - Key decisions:
+    - All agents live in a single process and communicate through a shared in-memory queue.
+    - The agents are implemented as a state machine that can be driven by the incident record updates.
+    - Use OpenTelemetry to instrument the agents and the incident record management service.
+    - Use OpenAI Python SDK.
+    - Use third-party OpenAI-compatible LLMs.
+    - Provides APIs for the frontend to query the current state of the incident and the agents.
+    - The system only comes with the knowledge of the Kubernetes cluster and the deployed workloads initially.
+    - The agents should be able to retrieve and load incident records and
+      external knowledge sources, such as runbooks and previous incidents, into
+      context to improve their decision making.
+
+- Implement a web UI.
+  - Key decisions:
+    - Use React, Tailwind and shadcn styles.
+  - ACC:
+    - The web UI should be able to show the current state of the incident and
+      the agents, and allow the human operator to approve or reject the
+      proposed actions.
+    - The web UI should be able to list all the incidents and allow the human
+      operator to view the incident records and the post-incident reports.
