@@ -95,6 +95,6 @@ make local-down
 | [1](specs/stories/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | [2](specs/stories/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm and `make apps-smoke` is verified locally. |
 | [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, and an OTel collector; `make observability-smoke` is verified. Local metrics use Prometheus rather than Mimir to fit the minikube profile. |
-| [4](specs/stories/004-add-incident-injection-tooling.md) | Add incident injection tooling | Planned | Not started. |
+| [4](specs/stories/004-add-incident-injection-tooling.md) | Add incident injection tooling | Done | `chaos/incidents.sh` implements script-first incident injection and recovery; `chaos/test-incidents.sh` is verified locally. |
 | [5](specs/stories/005-build-the-multi-agent-incident-management-system.md) | Build the multi-agent incident management system | Planned | Not started. |
 | [6](specs/stories/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Planned | Not started. |
