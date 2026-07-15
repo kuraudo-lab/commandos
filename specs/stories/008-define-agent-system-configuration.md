@@ -5,8 +5,8 @@ Goal:
 Create the configuration contract for the multi-agent incident management
 system.
 
-The configuration should be explicit enough that the first implementation can
-run deterministically in local minikube and later in Alibaba Cloud without
+The configuration should be explicit enough that the demo system can run
+deterministically in local minikube and later in Alibaba Cloud without
 hardcoding environment-specific behavior.
 
 Scope:

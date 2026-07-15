@@ -24,14 +24,15 @@ Acceptance criteria:
 - The UI clearly displays pending approvals.
 - The UI can approve or reject a proposed recovery action.
 - The UI can display generated status updates and post-incident reports.
-- The UI can be used in the first end-to-end demo without direct API calls.
+- The UI can be used in the end-to-end demo without direct API calls.
 
 Implementation notes:
 
 - Keep the UI operational and dense rather than marketing-oriented.
 - Prefer tables, timelines, status badges, and approval panels.
 - Make pending human actions obvious.
-- Do not require a polished production design for the first demo.
+- The UI should be complete enough for the demo workflow, without requiring a
+  polished production product surface.
 
 Out of scope:
 

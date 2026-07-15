@@ -15,7 +15,7 @@ Scope:
 - Configure minimal RBAC for Kubernetes read APIs and approved recovery
   actions.
 - Connect the agent system to the observability stack.
-- Add smoke checks for service readiness, API health, UI health, and one narrow
+- Add smoke checks for service readiness, API health, UI health, and the demo
   incident workflow.
 - Add teardown steps that remove the agent system without affecting the demo
   applications or observability stack.
@@ -28,7 +28,7 @@ Acceptance criteria:
 - The record service, orchestrator, and UI are healthy after deployment.
 - The system emits logs, metrics, or traces visible through the observability
   stack.
-- A smoke test can create a manual incident, drive it through the MVP workflow,
+- A smoke test can create a manual incident, drive it through the demo workflow,
   and verify the incident record was persisted.
 - The deployment can run locally on minikube and is ready for Story 7 cloud
   hardening.

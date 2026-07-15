@@ -6,8 +6,9 @@ Build a Kubernetes-hosted multi-agent system that detects incidents,
 coordinates response, executes approved mitigation steps, communicates status,
 and preserves an auditable record of the response.
 
-The first implementation should be a narrow, reliable incident loop for the
-demo environment. It should not try to be a generic production SRE platform.
+The target is a complete demo system for the lab environment. It should cover
+the incident response lifecycle end to end, while intentionally avoiding the
+scope of a generic production SRE platform.
 
 ## Functional Definition
 
@@ -148,11 +149,11 @@ Learning from past incidents:
 - Surface similar prior incidents during triage.
 - Reuse known recovery evidence and runbook hints without automatically
   executing old actions.
-- Keep learning advisory-only for the first implementation.
+- Keep learning advisory-only for the demo system.
 
-## MVP Scope
+## Demo System Scope
 
-The first implementation should support one reliable end-to-end flow:
+The demo system should support a reliable end-to-end incident response flow:
 
 - Detect one known alert or manually seeded incident that corresponds to a
   Story 4 injected incident.
@@ -191,12 +192,13 @@ The first implementation should support one reliable end-to-end flow:
   updates for later review.
 - The system can generate a post-incident report from the stored incident
   record.
-- The first demo flow works against at least one Story 4 incident and one
+- The demo flow works against at least one Story 4 incident and one
   scripted recovery path.
 
 ## Implementation Notes
 
-- Start with a narrow incident loop before adding more autonomy.
+- Build the demo around an explicit, reliable incident loop before adding
+  broader autonomy.
 - Prefer explicit state machines over free-form agent coordination.
 - Keep role responsibilities small enough that each agent can be tested in
   isolation.
@@ -227,9 +229,9 @@ Reviewed gaps:
   but did not explicitly cover Kubernetes packaging, RBAC, smoke tests, and
   observability of the agent system itself. That is now split into a dedicated
   delivery story.
-- The first implementation needs deterministic behavior more than broad
-  autonomy. The MVP should use one process with logical roles and a shared queue
-  before considering separate deployments or a workflow engine.
+- The demo system needs deterministic behavior more than broad autonomy. Use
+  one process with logical roles and a shared queue before considering separate
+  deployments or a workflow engine.
 - Markdown incident records on a PVC are acceptable for the demo, but concurrent
   updates must go through an append-only service API so agents do not write the
   files directly.
@@ -237,8 +239,8 @@ Reviewed gaps:
   added later, but should not be the primary interface for the demo.
 - Alert ingestion should support manual incident creation first and then
   polling or receiving pre-configured Grafana/Prometheus alert state.
-- The first end-to-end incident should use a low-risk, fully recoverable Story 4
-  scenario such as `frontend-service-selector-invalid`.
+- The demo's primary end-to-end incident should use a low-risk, fully
+  recoverable Story 4 scenario such as `frontend-service-selector-invalid`.
 
 Delivery stories created from this design:
 

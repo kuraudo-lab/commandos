@@ -20,9 +20,9 @@ Implementation notes:
 
 - This story should reuse the earlier stories rather than add new components.
 - Capture the expected demo script as documentation.
-- Keep the first demo short and reliable.
+- Keep the demo short and reliable.
 
 Out of scope:
 
 - Polished product UI.
-- Multiple incident scenarios in the first end-to-end demo.
+- Multiple incident scenarios in the end-to-end demo.

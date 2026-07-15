@@ -96,7 +96,7 @@ Implementation notes:
 
 Out of scope:
 
-- Writing a new custom sample application for the first demo.
+- Writing a new custom sample application for the demo.
 - Forking and maintaining the OpenTelemetry Demo unless a concrete blocker is
   found.
 - Production hardening of the demo application.
