@@ -5,48 +5,30 @@
   "type": "object",
   "required": [
     "version",
-    "system",
-    "data_sources",
-    "incident_storage",
-    "model_provider",
+    "environment",
+    "storage",
+    "models",
+    "cache",
     "observability",
-    "response_states",
     "agent_roles",
-    "command_allowlists",
-    "approval_policy",
+    "execution_policy",
     "incident_types"
   ],
   "additionalProperties": false,
   "properties": {
-    "version": {
-      "type": "integer",
-      "minimum": 1
-    },
+    "version": {"type": "integer", "minimum": 1},
     "environment": {
-      "type": "string",
-      "minLength": 1
-    },
-    "system": {
       "type": "object",
-      "required": ["name", "namespace", "default_environment"],
+      "required": ["name", "kubernetes"],
       "additionalProperties": false,
       "properties": {
         "name": {"type": "string", "minLength": 1},
-        "namespace": {"type": "string", "minLength": 1},
-        "default_environment": {"type": "string", "minLength": 1}
-      }
-    },
-    "data_sources": {
-      "type": "object",
-      "required": ["kubernetes", "prometheus", "grafana", "incident_scripts", "runbooks"],
-      "additionalProperties": false,
-      "properties": {
         "kubernetes": {
           "type": "object",
-          "required": ["enabled", "context", "namespaces", "resources"],
+          "required": ["mode", "context", "namespaces", "readable_resources"],
           "additionalProperties": false,
           "properties": {
-            "enabled": {"type": "boolean"},
+            "mode": {"type": "string", "enum": ["kubeconfig", "in_cluster"]},
             "context": {"type": "string"},
             "namespaces": {
               "type": "object",
@@ -58,40 +40,7 @@
                 "agents": {"type": "string", "minLength": 1}
               }
             },
-            "resources": {
-              "type": "array",
-              "items": {"type": "string", "minLength": 1},
-              "minItems": 1,
-              "uniqueItems": true
-            }
-          }
-        },
-        "prometheus": {"$ref": "#/$defs/httpDataSource"},
-        "grafana": {
-          "type": "object",
-          "required": ["enabled", "base_url", "api_key_env"],
-          "additionalProperties": false,
-          "properties": {
-            "enabled": {"type": "boolean"},
-            "base_url": {"type": "string", "minLength": 1},
-            "api_key_env": {"type": "string", "minLength": 1}
-          }
-        },
-        "incident_scripts": {
-          "type": "object",
-          "required": ["inject", "recover"],
-          "additionalProperties": false,
-          "properties": {
-            "inject": {"type": "string", "minLength": 1},
-            "recover": {"type": "string", "minLength": 1}
-          }
-        },
-        "runbooks": {
-          "type": "object",
-          "required": ["paths"],
-          "additionalProperties": false,
-          "properties": {
-            "paths": {
+            "readable_resources": {
               "type": "array",
               "items": {"type": "string", "minLength": 1},
               "minItems": 1,
@@ -101,14 +50,23 @@
         }
       }
     },
-    "incident_storage": {
+    "storage": {
       "type": "object",
-      "required": ["type", "records_path", "reports_path", "git_sync"],
+      "required": [
+        "type",
+        "incident_records_path",
+        "postmortem_reports_path",
+        "generated_runbooks_path",
+        "generated_scripts_path",
+        "git_sync"
+      ],
       "additionalProperties": false,
       "properties": {
-        "type": {"type": "string", "enum": ["markdown"]},
-        "records_path": {"type": "string", "minLength": 1},
-        "reports_path": {"type": "string", "minLength": 1},
+        "type": {"type": "string", "enum": ["filesystem"]},
+        "incident_records_path": {"type": "string", "minLength": 1},
+        "postmortem_reports_path": {"type": "string", "minLength": 1},
+        "generated_runbooks_path": {"type": "string", "minLength": 1},
+        "generated_scripts_path": {"type": "string", "minLength": 1},
         "git_sync": {
           "type": "object",
           "required": ["enabled", "remote_url_env", "branch"],
@@ -121,16 +79,17 @@
         }
       }
     },
-    "model_provider": {
+    "models": {
       "type": "object",
-      "required": ["api", "base_url_env", "api_key_env", "default_model_env", "timeout_seconds"],
+      "required": ["default", "providers"],
       "additionalProperties": false,
       "properties": {
-        "api": {"type": "string", "enum": ["openai-compatible"]},
-        "base_url_env": {"type": "string", "minLength": 1},
-        "api_key_env": {"type": "string", "minLength": 1},
-        "default_model_env": {"type": "string", "minLength": 1},
-        "timeout_seconds": {"type": "integer", "minimum": 1}
+        "default": {"type": "string", "minLength": 1},
+        "providers": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/$defs/modelProvider"}
+        }
       }
     },
     "cache": {
@@ -144,36 +103,38 @@
     },
     "observability": {
       "type": "object",
-      "required": ["service_name", "otlp_endpoint", "log_level"],
+      "required": ["self", "services"],
       "additionalProperties": false,
       "properties": {
-        "service_name": {"type": "string", "minLength": 1},
-        "otlp_endpoint": {"type": "string", "minLength": 1},
-        "log_level": {"type": "string", "enum": ["debug", "info", "warning", "error"]}
-      }
-    },
-    "response_states": {
-      "type": "object",
-      "required": ["states", "initial", "terminal", "transitions"],
-      "additionalProperties": false,
-      "properties": {
-        "states": {
-          "type": "array",
-          "items": {"type": "string", "minLength": 1},
-          "minItems": 1,
-          "uniqueItems": true
+        "self": {
+          "type": "object",
+          "required": ["service_name", "otlp_endpoint", "log_level"],
+          "additionalProperties": false,
+          "properties": {
+            "service_name": {"type": "string", "minLength": 1},
+            "otlp_endpoint": {"type": "string", "minLength": 1},
+            "log_level": {"type": "string", "enum": ["debug", "info", "warning", "error"]}
+          }
         },
-        "initial": {"type": "string", "minLength": 1},
-        "terminal": {
-          "type": "array",
-          "items": {"type": "string", "minLength": 1},
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "transitions": {
-          "type": "array",
-          "items": {"$ref": "#/$defs/stateTransition"},
-          "minItems": 1
+        "services": {
+          "type": "object",
+          "required": ["prometheus", "grafana", "loki", "tempo"],
+          "additionalProperties": false,
+          "properties": {
+            "prometheus": {"$ref": "#/$defs/httpService"},
+            "loki": {"$ref": "#/$defs/httpService"},
+            "tempo": {"$ref": "#/$defs/httpService"},
+            "grafana": {
+              "type": "object",
+              "required": ["enabled", "base_url", "api_key_env"],
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {"type": "boolean"},
+                "base_url": {"type": "string", "minLength": 1},
+                "api_key_env": {"type": "string", "minLength": 1}
+              }
+            }
+          }
         }
       }
     },
@@ -182,33 +143,32 @@
       "minProperties": 1,
       "additionalProperties": {"$ref": "#/$defs/agentRole"}
     },
-    "command_allowlists": {
+    "execution_policy": {
       "type": "object",
-      "required": ["read_only", "write"],
+      "required": [
+        "default_write_requires_approval",
+        "read_only_commands",
+        "write_commands",
+        "preapproved_write_commands",
+        "protected_write_commands"
+      ],
       "additionalProperties": false,
       "properties": {
-        "read_only": {
+        "default_write_requires_approval": {"type": "boolean"},
+        "read_only_commands": {
           "type": "array",
           "items": {"$ref": "#/$defs/commandRule"}
         },
-        "write": {
+        "write_commands": {
           "type": "array",
           "items": {"$ref": "#/$defs/writeCommandRule"}
-        }
-      }
-    },
-    "approval_policy": {
-      "type": "object",
-      "required": ["default_required_for_write", "preapproved_actions", "protected_actions"],
-      "additionalProperties": false,
-      "properties": {
-        "default_required_for_write": {"type": "boolean"},
-        "preapproved_actions": {
+        },
+        "preapproved_write_commands": {
           "type": "array",
           "items": {"type": "string", "minLength": 1},
           "uniqueItems": true
         },
-        "protected_actions": {
+        "protected_write_commands": {
           "type": "array",
           "items": {"type": "string", "minLength": 1},
           "uniqueItems": true
@@ -222,7 +182,7 @@
     }
   },
   "$defs": {
-    "httpDataSource": {
+    "httpService": {
       "type": "object",
       "required": ["enabled", "base_url"],
       "additionalProperties": false,
@@ -231,26 +191,32 @@
         "base_url": {"type": "string", "minLength": 1}
       }
     },
-    "stateTransition": {
+    "modelProvider": {
       "type": "object",
-      "required": ["from", "to"],
+      "required": [
+        "api",
+        "base_url_env",
+        "api_key_env",
+        "model_env",
+        "timeout_seconds"
+      ],
       "additionalProperties": false,
       "properties": {
-        "from": {"type": "string", "minLength": 1},
-        "to": {"type": "string", "minLength": 1}
+        "api": {"type": "string", "enum": ["openai-compatible"]},
+        "base_url_env": {"type": "string", "minLength": 1},
+        "api_key_env": {"type": "string", "minLength": 1},
+        "model_env": {"type": "string", "minLength": 1},
+        "timeout_seconds": {"type": "integer", "minimum": 1}
       }
     },
     "agentRole": {
       "type": "object",
-      "required": ["display_name", "responsibilities", "tools"],
+      "required": ["display_name", "model", "system_prompt", "tools"],
       "additionalProperties": false,
       "properties": {
         "display_name": {"type": "string", "minLength": 1},
-        "responsibilities": {
-          "type": "array",
-          "items": {"type": "string", "minLength": 1},
-          "minItems": 1
-        },
+        "model": {"type": "string", "minLength": 1},
+        "system_prompt": {"type": "string", "minLength": 1},
         "tools": {
           "type": "array",
           "items": {"type": "string", "minLength": 1},
@@ -295,10 +261,9 @@
         "title",
         "severity",
         "affected_service",
-        "signal",
-        "story4_incident",
-        "recovery_action",
-        "runbooks",
+        "ownership",
+        "signals",
+        "resources",
         "default_roles"
       ],
       "additionalProperties": false,
@@ -307,20 +272,23 @@
         "title": {"type": "string", "minLength": 1},
         "severity": {"type": "string", "minLength": 1},
         "affected_service": {"type": "string", "minLength": 1},
-        "signal": {
+        "ownership": {
           "type": "object",
-          "required": ["source", "alert_name"],
+          "required": ["team", "namespace_ref"],
           "additionalProperties": false,
           "properties": {
-            "source": {"type": "string", "enum": ["manual", "prometheus", "grafana"]},
-            "alert_name": {"type": "string", "minLength": 1}
+            "team": {"type": "string", "minLength": 1},
+            "namespace_ref": {"type": "string", "minLength": 1}
           }
         },
-        "story4_incident": {"type": "string", "minLength": 1},
-        "recovery_action": {"type": "string", "minLength": 1},
-        "runbooks": {
+        "signals": {
           "type": "array",
-          "items": {"type": "string", "minLength": 1},
+          "items": {"$ref": "#/$defs/incidentSignal"},
+          "minItems": 1
+        },
+        "resources": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/kubernetesResourceRef"},
           "minItems": 1
         },
         "default_roles": {
@@ -335,6 +303,26 @@
             "scribe": {"type": "string", "minLength": 1}
           }
         }
+      }
+    },
+    "incidentSignal": {
+      "type": "object",
+      "required": ["source", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "source": {"type": "string", "enum": ["manual", "prometheus", "grafana"]},
+        "name": {"type": "string", "minLength": 1},
+        "expression": {"type": "string", "minLength": 1}
+      }
+    },
+    "kubernetesResourceRef": {
+      "type": "object",
+      "required": ["namespace_ref", "kind", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "namespace_ref": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1}
       }
     }
   }

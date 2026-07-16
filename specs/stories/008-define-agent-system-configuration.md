@@ -12,16 +12,17 @@ hardcoding environment-specific behavior.
 Scope:
 
 - Define a YAML configuration file format.
-- Configure data sources such as Kubernetes, Prometheus, Grafana, incident
-  scripts, recovery scripts, runbooks, and incident storage.
-- Configure incident types, severities, service ownership, alert mappings, and
-  runbook hints.
-- Configure response states and allowed transitions.
-- Configure agent roles, responsibilities, tool permissions, and command
-  allowlists.
-- Configure which actions require human approval.
-- Configure system-wide settings such as datastore paths, cache settings,
-  model provider settings, and observability endpoints.
+- Configure environment access such as Kubernetes namespaces, readable
+  resources, and observability service endpoints.
+- Configure incident types, severities, service ownership, alert/manual signal
+  mappings, and affected Kubernetes resources.
+- Configure agent roles, model selection, system prompts, and tool
+  permissions.
+- Configure backend execution policy for read-only commands, write commands,
+  and human approval requirements.
+- Configure system-wide settings such as storage paths, generated runbook and
+  script paths, cache settings, model provider settings, and observability
+  endpoints.
 
 Acceptance criteria:
 
@@ -33,8 +34,8 @@ Acceptance criteria:
   `scripts/validate-agent-config.py`.
 - The system can load the configuration without contacting external services.
   Done through offline schema and reference validation.
-- The configuration can express at least one Story 4 incident and its matching
-  recovery command. Done for `frontend-service-selector-invalid`.
+- The configuration can express at least one Story 4 incident through detection
+  signals and affected resources. Done for `frontend-service-selector-invalid`.
 
 Implemented files:
 
@@ -42,8 +43,6 @@ Implemented files:
 - `agents/config/local.yaml`: local minikube overlay.
 - `agents/config/schema.json`: JSON Schema contract.
 - `agents/config/README.md`: configuration documentation.
-- `agents/runbooks/frontend-service-selector-invalid.md`: runbook referenced by
-  the sample incident type.
 - `scripts/validate-agent-config.py`: offline validator.
 - `pyproject.toml` and `.python-version`: Python 3.12 and `uv` project
   convention.
@@ -60,6 +59,11 @@ Implementation notes:
 - Keep environment-specific values separate from common defaults.
 - Do not put secrets directly in the configuration file.
 - Prefer explicit allowlists over broad command patterns.
+- Keep incident type definitions free of static runbook or recovery script
+  references; agents should infer and generate recovery material from signals,
+  resources, observations, and incident history.
+- Keep response state names and transitions in code instead of YAML so the
+  orchestrator owns and tests the state machine.
 
 Out of scope:
 

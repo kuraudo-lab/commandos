@@ -69,50 +69,47 @@ def validate_schema(config: dict[str, Any], schema_path: Path) -> list[str]:
 
 def validate_references(config: dict[str, Any]) -> list[str]:
     errors: list[str] = []
-    states = set(config["response_states"]["states"])
+    namespaces = set(config["environment"]["kubernetes"]["namespaces"].keys())
+    models = set(config["models"]["providers"].keys())
     roles = set(config["agent_roles"].keys())
     write_command_ids = {
-        command["id"] for command in config["command_allowlists"].get("write", [])
+        command["id"] for command in config["execution_policy"]["write_commands"]
     }
 
-    initial = config["response_states"]["initial"]
-    if initial not in states:
-        errors.append(f"response_states.initial references unknown state: {initial}")
+    default_model = config["models"]["default"]
+    if default_model not in models:
+        errors.append(f"models.default references unknown model provider: {default_model}")
 
-    for terminal in config["response_states"]["terminal"]:
-        if terminal not in states:
+    for role_id, role in config["agent_roles"].items():
+        if role["model"] not in models:
             errors.append(
-                f"response_states.terminal references unknown state: {terminal}"
+                f"agent_roles.{role_id}.model references unknown model provider: {role['model']}"
             )
 
-    for transition in config["response_states"]["transitions"]:
-        if transition["from"] not in states:
-            errors.append(
-                f"response_states.transitions references unknown from state: {transition['from']}"
-            )
-        if transition["to"] not in states:
-            errors.append(
-                f"response_states.transitions references unknown to state: {transition['to']}"
-            )
-
-    for action in config["approval_policy"]["protected_actions"]:
+    for action in config["execution_policy"]["protected_write_commands"]:
         if action not in write_command_ids:
             errors.append(
-                f"approval_policy.protected_actions references unknown write command: {action}"
+                f"execution_policy.protected_write_commands references unknown write command: {action}"
             )
 
-    for action in config["approval_policy"]["preapproved_actions"]:
+    for action in config["execution_policy"]["preapproved_write_commands"]:
         if action not in write_command_ids:
             errors.append(
-                f"approval_policy.preapproved_actions references unknown write command: {action}"
+                f"execution_policy.preapproved_write_commands references unknown write command: {action}"
             )
 
     for incident in config["incident_types"]:
-        recovery_action = incident["recovery_action"]
-        if recovery_action not in write_command_ids:
+        ownership_namespace = incident["ownership"]["namespace_ref"]
+        if ownership_namespace not in namespaces:
             errors.append(
-                f"incident_types[{incident['id']}].recovery_action references unknown write command: {recovery_action}"
+                f"incident_types[{incident['id']}].ownership.namespace_ref references unknown namespace: {ownership_namespace}"
             )
+        for resource in incident["resources"]:
+            namespace_ref = resource["namespace_ref"]
+            if namespace_ref not in namespaces:
+                errors.append(
+                    f"incident_types[{incident['id']}].resources[{resource['kind']}/{resource['name']}].namespace_ref references unknown namespace: {namespace_ref}"
+                )
         for role_name, role_id in incident["default_roles"].items():
             if role_id not in roles:
                 errors.append(
@@ -124,22 +121,21 @@ def validate_references(config: dict[str, Any]) -> list[str]:
 
 def validate_files(config: dict[str, Any], repo_root: Path) -> list[str]:
     errors: list[str] = []
-    scripts = config["data_sources"]["incident_scripts"]
+    commands = config["execution_policy"]["write_commands"]
 
-    for key in ("inject", "recover"):
-        script_path = repo_root / scripts[key]
+    for command in commands:
+        command_path = Path(command["command"])
+        if command_path.is_absolute():
+            continue
+        if command_path.parts and command_path.parts[0] in {".", ".."}:
+            continue
+        if "/" not in command["command"]:
+            continue
+        script_path = repo_root / command_path
         if not script_path.is_file():
             errors.append(
-                f"data_sources.incident_scripts.{key} does not exist: {scripts[key]}"
+                f"execution_policy.write_commands[{command['id']}].command does not exist: {command['command']}"
             )
-
-    for incident in config["incident_types"]:
-        for runbook in incident["runbooks"]:
-            runbook_path = repo_root / runbook
-            if not runbook_path.exists():
-                errors.append(
-                    f"incident_types[{incident['id']}].runbooks entry does not exist: {runbook}"
-                )
 
     return errors
 
@@ -152,7 +148,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--skip-file-checks",
         action="store_true",
-        help="skip checks that referenced scripts and runbooks exist",
+        help="skip checks that referenced repository-local commands exist",
     )
     return parser.parse_args()
 

@@ -1,25 +1,36 @@
-environment: local
-
-data_sources:
+environment:
+  name: local
   kubernetes:
+    mode: kubeconfig
     context: kuraudo-lab
     namespaces:
       applications: otel-demo
       observability: observability
       agents: agents
-  prometheus:
-    base_url: http://observability-prometheus-server.observability.svc.cluster.local
-  grafana:
-    base_url: http://observability-grafana.observability.svc.cluster.local
 
-incident_storage:
-  records_path: /data/incidents
-  reports_path: /data/reports
+storage:
+  incident_records_path: /data/incidents
+  postmortem_reports_path: /data/reports
+  generated_runbooks_path: /data/runbooks
+  generated_scripts_path: /data/scripts
   git_sync:
     enabled: false
 
-model_provider:
-  default_model_env: OPENAI_MODEL
+models:
+  default: general
+  providers:
+    general:
+      model_env: OPENAI_MODEL
 
 observability:
-  otlp_endpoint: http://observability-otel-collector.observability.svc.cluster.local:4318
+  self:
+    otlp_endpoint: http://observability-otel-collector.observability.svc.cluster.local:4318
+  services:
+    prometheus:
+      base_url: http://observability-prometheus-server.observability.svc.cluster.local
+    grafana:
+      base_url: http://observability-grafana.observability.svc.cluster.local
+    loki:
+      base_url: http://observability-loki.observability.svc.cluster.local:3100
+    tempo:
+      base_url: http://observability-tempo.observability.svc.cluster.local:3200

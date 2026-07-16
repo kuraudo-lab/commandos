@@ -23,22 +23,33 @@ Configuration rules:
 
 - Keep environment-specific values in overlays.
 - Do not store secrets in YAML. Reference environment variable names instead.
-- Keep write commands in explicit allowlists.
-- Mark write commands as approval-required unless they are intentionally
-  pre-approved for the demo.
-- Keep incident injection and recovery scripts separate.
+- Describe agent-visible incident knowledge as signals, affected resources, and
+  ownership.
+- Do not bind incident types directly to recovery scripts or runbooks.
+- Keep write commands in `execution_policy`; treat it as backend guardrail
+  configuration, not as incident knowledge shown to agents.
+- Keep state names and transitions in application code, where they can be
+  tested with the orchestrator.
 
 Required sections:
 
-- `system`: system name, namespace, and default environment.
-- `data_sources`: Kubernetes, Prometheus, Grafana, incident scripts, recovery
-  scripts, and runbook paths.
-- `incident_storage`: Markdown record and report paths plus optional git sync.
-- `model_provider`: OpenAI-compatible API environment variable names.
-- `observability`: service name, OTLP endpoint, and log level.
-- `response_states`: state list, initial state, terminal states, transitions.
-- `agent_roles`: role responsibilities and allowed tools.
-- `command_allowlists`: read-only and write command rules.
-- `approval_policy`: protected and pre-approved actions.
-- `incident_types`: alert/manual signal mapping to Story 4 incidents and
-  recovery actions.
+- `version`: configuration contract version.
+- `environment`: Kubernetes access mode, context, namespaces, and readable
+  resource types.
+- `storage`: incident records, reports, generated runbooks, generated scripts,
+  and optional git sync.
+- `models`: named model provider definitions; roles reference these names.
+- `cache`: shared cache implementation and TTL.
+- `observability`: agent telemetry settings plus Prometheus, Grafana, Loki, and
+  Tempo service endpoints used for investigation.
+- `agent_roles`: role display names, model selection, system prompts, and tool
+  permissions.
+- `execution_policy`: read-only commands, write commands, and approval
+  requirements.
+- `incident_types`: alert/manual signal mapping, affected Kubernetes resources,
+  service ownership, and default role assignment.
+
+`incident_types[].signals` should identify manual triggers or preconfigured
+observability alerts. Put PromQL expressions there only when the expression is
+environment-neutral; otherwise keep the concrete rule in the observability
+deployment and reference it by alert name.
