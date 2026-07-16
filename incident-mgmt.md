@@ -100,8 +100,8 @@ make local-down
 | [6](specs/stories/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Planned | Not started. |
 | [7](specs/stories/007-support-ali-cloud.md) | Support Alibaba Cloud | Planned | Migration hardening story for all coding, optimization, and testing needed to move the local lab to Alibaba Cloud. |
 | [8](specs/stories/008-define-agent-system-configuration.md) | Define agent system configuration | Done | YAML config, schema, local overlay, execution policy, and `make agent-config-validate` are verified with `uv` and Python 3.12. |
-| [9](specs/stories/009-define-incident-record-format.md) | Define incident record format | In review | Format docs, complete example, validator, and `make incident-record-format-validate` are ready for review. |
-| [10](specs/stories/010-build-incident-record-management-service.md) | Build incident record management service | Planned | New delivery story split from Story 5. |
+| [9](specs/stories/009-define-incident-record-format.md) | Define incident record format | Done | Format docs, complete example, validator, and `make incident-record-format-validate` are reviewed. |
+| [10](specs/stories/010-build-incident-record-management-service.md) | Build incident record management service | In review | FastAPI service, Markdown storage adapter, append APIs, tests, and `make record-service-run` are ready for review. |
 | [11](specs/stories/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Planned | New delivery story split from Story 5. |
 | [12](specs/stories/012-build-incident-management-web-ui.md) | Build incident management web UI | Planned | New delivery story split from Story 5. |
 | [13](specs/stories/013-deploy-and-verify-the-agent-system.md) | Deploy and verify the agent system | Planned | New delivery story split from Story 5. |

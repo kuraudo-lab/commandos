@@ -22,11 +22,33 @@ Scope:
 Acceptance criteria:
 
 - The service can create, read, update, list, and close incident records.
-- Agents can append updates without directly writing files.
-- Concurrent append requests do not corrupt the Markdown record.
+  Implemented by `agents.record_service.app`.
+- Agents can append updates without directly writing files. Implemented through
+  append-only endpoints for timeline, decisions, actions, approvals, evidence,
+  status updates, and communications.
+- Concurrent append requests do not corrupt the Markdown record. Covered by
+  `tests/test_incident_record_service.py`.
 - The service exposes enough APIs for the agent orchestrator and web UI to
-  consume.
-- API behavior is covered by focused tests.
+  consume. Documented in `agents/record_service/README.md`.
+- API behavior is covered by focused tests. Run with `make test`.
+
+Implemented files:
+
+- `agents/record_service/app.py`: FastAPI application and HTTP endpoints.
+- `agents/record_service/models.py`: request and response models.
+- `agents/record_service/storage.py`: Markdown storage adapter, atomic writes,
+  per-record locks, and update hook.
+- `agents/record_service/README.md`: API and storage design notes.
+- `tests/test_incident_record_service.py`: focused service tests.
+- `Makefile`: `test` and `record-service-run` targets.
+
+Validation:
+
+```sh
+make test
+make incident-record-format-validate
+make agent-config-validate
+```
 
 Implementation notes:
 
@@ -35,6 +57,10 @@ Implementation notes:
   be added without changing API handlers.
 - Treat git commit and push as eventual sync, not as the source of truth for
   request completion.
+- Keep records compatible with Story 9's Markdown format validator.
+- Keep the current locking model scoped to a single service process; add a
+  distributed lock or single-writer deployment pattern before running multiple
+  replicas.
 
 Out of scope:
 
