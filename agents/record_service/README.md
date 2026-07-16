@@ -7,8 +7,11 @@ record files directly.
 Run locally:
 
 ```sh
+make record-service-seed
 make record-service-run
 ```
+
+Then open `http://127.0.0.1:8090/`.
 
 Default storage paths:
 
@@ -32,6 +35,16 @@ Core APIs:
 - `POST /incidents/{incident_id}/evidence`: append an evidence row.
 - `POST /incidents/{incident_id}/communications`: append a communication row.
 - `GET /reports/{report_path}`: fetch a generated post-incident report.
+
+Local UI:
+
+- Lists active, closed, and all incidents.
+- Shows incident detail, timeline, assignments, decisions, actions, approvals,
+  evidence, communications, and linked reports.
+- Highlights pending approvals and can append approve/reject decisions.
+- Can create manual incidents.
+- Can close or reopen incidents.
+- Uses seeded Markdown records from `make record-service-seed` for local demos.
 
 Storage design:
 

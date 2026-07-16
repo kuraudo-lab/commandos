@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query, Response, status
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from agents.record_service.models import (
     ActionAppendRequest,
@@ -38,10 +40,16 @@ def default_store() -> MarkdownRecordStore:
 def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
     app = FastAPI(title="Kuraudo Incident Record Service")
     record_store = store or default_store()
+    static_dir = Path(__file__).parent / "static"
+    app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/", include_in_schema=False)
+    def ui() -> FileResponse:
+        return FileResponse(static_dir / "index.html")
 
     @app.post(
         "/incidents",

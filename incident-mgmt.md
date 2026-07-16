@@ -103,5 +103,5 @@ make local-down
 | [9](specs/stories/009-define-incident-record-format.md) | Define incident record format | Done | Format docs, complete example, validator, and `make incident-record-format-validate` are reviewed. |
 | [10](specs/stories/010-build-incident-record-management-service.md) | Build incident record management service | In review | FastAPI service, Markdown storage adapter, append APIs, tests, and `make record-service-run` are ready for review. |
 | [11](specs/stories/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Planned | New delivery story split from Story 5. |
-| [12](specs/stories/012-build-incident-management-web-ui.md) | Build incident management web UI | Planned | New delivery story split from Story 5. |
+| [12](specs/stories/012-build-incident-management-web-ui.md) | Build incident management web UI | In review | Record-service-hosted React UI, seeded mock incidents, approval actions, and incident detail panels are ready for review. |
 | [13](specs/stories/013-deploy-and-verify-the-agent-system.md) | Deploy and verify the agent system | Planned | New delivery story split from Story 5. |
