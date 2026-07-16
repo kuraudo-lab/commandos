@@ -11,8 +11,6 @@ make record-service-seed
 make record-service-run
 ```
 
-Then open `http://127.0.0.1:8090/`.
-
 Default storage paths:
 
 - `INCIDENT_RECORDS_PATH=.incident-state/incidents`
@@ -36,15 +34,8 @@ Core APIs:
 - `POST /incidents/{incident_id}/communications`: append a communication row.
 - `GET /reports/{report_path}`: fetch a generated post-incident report.
 
-Local UI:
-
-- Lists active, closed, and all incidents.
-- Shows incident detail, timeline, assignments, decisions, actions, approvals,
-  evidence, communications, and linked reports.
-- Highlights pending approvals and can append approve/reject decisions.
-- Can create manual incidents.
-- Can close or reopen incidents.
-- Uses seeded Markdown records from `make record-service-seed` for local demos.
+The operator UI is a separate service under `agents/web_ui`. Run it with
+`make record-ui-run` after the record service is running.
 
 Storage design:
 

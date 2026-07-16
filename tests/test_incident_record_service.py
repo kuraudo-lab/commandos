@@ -255,23 +255,27 @@ def test_report_endpoint_reads_post_incident_report(tmp_path: Path) -> None:
     assert response.headers["content-type"].startswith("text/markdown")
 
 
-def test_ui_root_and_seeded_mock_records(tmp_path: Path) -> None:
+def test_seeded_mock_records_are_available_from_record_service(tmp_path: Path) -> None:
     records_dir = tmp_path / "incidents"
     reports_dir = tmp_path / "reports"
     seed_records(records_dir, reports_dir)
     client = TestClient(
-        create_app(MarkdownRecordStore(records_dir=records_dir, reports_dir=reports_dir))
+        create_app(
+            MarkdownRecordStore(records_dir=records_dir, reports_dir=reports_dir)
+        )
     )
-
-    ui_response = client.get("/")
-    assert ui_response.status_code == 200
-    assert "Incident Operations" in ui_response.text
 
     all_response = client.get("/incidents?status=all")
     assert all_response.status_code == 200
     incidents = all_response.json()["incidents"]
     assert len(incidents) == 2
     assert {incident["status"] for incident in incidents} == {"mitigating", "closed"}
+
+    closed = next(incident for incident in incidents if incident["status"] == "closed")
+    record = client.get(f"/incidents/{closed['id']}").json()
+    report_response = client.get(f"/reports/{record['metadata']['post_incident_report']}")
+    assert report_response.status_code == 200
+    assert "Cart Redis Unavailable" in report_response.text
 
 
 def create_payload_model():

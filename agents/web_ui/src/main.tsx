@@ -1,0 +1,658 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Check,
+  CircleDot,
+  FileText,
+  RefreshCw,
+  ShieldAlert,
+  X,
+} from "lucide-react";
+import "./styles.css";
+
+type IncidentSummary = {
+  id: string;
+  title: string;
+  status: string;
+  severity: string;
+  affected_service: string;
+  created_at: string;
+  closed_at: string | null;
+};
+
+type IncidentRecord = {
+  id: string;
+  path: string;
+  metadata: Record<string, any>;
+  markdown: string;
+};
+
+type ParsedRecord = {
+  timeline: Array<{ time: string; role: string; status: string; text: string }>;
+  decisions: Array<Record<string, string>>;
+  actions: Array<Record<string, string>>;
+  approvals: Array<Record<string, string>>;
+  evidence: Array<Record<string, string>>;
+  communications: Array<Record<string, string>>;
+};
+
+const api = {
+  async list(status: string): Promise<{ incidents: IncidentSummary[] }> {
+    const response = await fetch(`/api/incidents?status=${status}`);
+    if (!response.ok) throw new Error(`list failed: ${response.status}`);
+    return response.json();
+  },
+  async get(id: string): Promise<IncidentRecord> {
+    const response = await fetch(`/api/incidents/${id}`);
+    if (!response.ok) throw new Error(`get failed: ${response.status}`);
+    return response.json();
+  },
+  async post(path: string, body: unknown): Promise<any> {
+    const response = await fetch(`/api${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`request failed: ${response.status}`);
+    return response.json();
+  },
+  async patch(path: string, body: unknown): Promise<any> {
+    const response = await fetch(`/api${path}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`request failed: ${response.status}`);
+    return response.json();
+  },
+  async report(path: string): Promise<string> {
+    const response = await fetch(`/api/reports/${path}`);
+    if (!response.ok) throw new Error(`report failed: ${response.status}`);
+    return response.text();
+  },
+};
+
+function App() {
+  const [filter, setFilter] = useState("active");
+  const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [record, setRecord] = useState<IncidentRecord | null>(null);
+  const [report, setReport] = useState("");
+  const [error, setError] = useState("");
+  const [isManualOpen, setManualOpen] = useState(false);
+
+  async function loadList(nextFilter = filter) {
+    setError("");
+    const data = await api.list(nextFilter);
+    setIncidents(data.incidents);
+    if (!selectedId && data.incidents.length > 0) {
+      setSelectedId(data.incidents[0].id);
+    }
+    if (selectedId && !data.incidents.some((item) => item.id === selectedId)) {
+      setSelectedId(data.incidents[0]?.id ?? null);
+    }
+  }
+
+  async function loadRecord(id = selectedId) {
+    if (!id) {
+      setRecord(null);
+      return;
+    }
+    setError("");
+    const data = await api.get(id);
+    setRecord(data);
+    setReport("");
+  }
+
+  useEffect(() => {
+    loadList().catch((err: Error) => setError(err.message));
+  }, [filter]);
+
+  useEffect(() => {
+    loadRecord().catch((err: Error) => setError(err.message));
+  }, [selectedId]);
+
+  async function refreshAll() {
+    await loadList();
+    await loadRecord();
+  }
+
+  const parsed = useMemo(() => parseRecord(record?.markdown ?? ""), [record]);
+  const metadata = record?.metadata ?? {};
+  const pendingApprovals = latestPendingApprovals(parsed.approvals);
+
+  return (
+    <div className="min-h-screen bg-zinc-100 text-zinc-950">
+      <header className="border-b border-zinc-300 bg-white">
+        <div className="mx-auto flex max-w-[1600px] items-center justify-between px-5 py-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-md bg-zinc-950 text-sm font-semibold text-white">
+              KL
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold">Incident Operations</h1>
+              <p className="text-xs text-zinc-500">React UI backed by record service API</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => refreshAll().catch((err) => setError(err.message))}>
+              <RefreshCw className="h-4 w-4" /> Refresh
+            </Button>
+            <Button onClick={() => setManualOpen(true)}>
+              <CircleDot className="h-4 w-4" /> New manual incident
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 px-5 py-4 lg:grid-cols-[420px_1fr]">
+        <aside className="min-h-[calc(100vh-92px)] border-r border-zinc-300 pr-4">
+          <div className="mb-3 flex rounded-md border border-zinc-300 bg-white p-1">
+            {["active", "closed", "all"].map((item) => (
+              <button
+                key={item}
+                onClick={() => setFilter(item)}
+                className={`flex-1 rounded px-3 py-2 text-sm capitalize ${
+                  filter === item ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                }`}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          <div className="space-y-2">
+            {incidents.map((incident) => (
+              <button
+                key={incident.id}
+                onClick={() => setSelectedId(incident.id)}
+                className={`w-full rounded-md border p-3 text-left ${
+                  selectedId === incident.id
+                    ? "border-zinc-950 bg-white shadow-sm"
+                    : "border-zinc-300 bg-white hover:border-zinc-500"
+                }`}
+              >
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold">{incident.title}</div>
+                    <div className="mt-1 text-xs text-zinc-500">{incident.affected_service}</div>
+                  </div>
+                  <StatusBadge status={incident.status} />
+                </div>
+                <div className="flex items-center justify-between text-xs text-zinc-500">
+                  <span>{incident.severity}</span>
+                  <span>{formatTime(incident.created_at)}</span>
+                </div>
+              </button>
+            ))}
+            {incidents.length === 0 && (
+              <div className="rounded-md border border-dashed border-zinc-300 bg-white p-4 text-sm text-zinc-500">
+                No incidents in this filter.
+              </div>
+            )}
+          </div>
+        </aside>
+
+        <section className="min-w-0">
+          {error && (
+            <div className="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </div>
+          )}
+          {record ? (
+            <IncidentDetail
+              record={record}
+              parsed={parsed}
+              pendingApprovals={pendingApprovals}
+              report={report}
+              onReport={async () => {
+                if (!metadata.post_incident_report) return;
+                setReport(await api.report(metadata.post_incident_report));
+              }}
+              onApproval={async (decision) => {
+                const pending = pendingApprovals[0];
+                if (!pending) return;
+                await api.post(`/incidents/${record.id}/approvals`, {
+                  requested_at: pending["Requested At"] || now(),
+                  requested_by: pending["Requested By"] || "incident_commander",
+                  action: pending.Action || "recovery-action",
+                  approver: "human_operator",
+                  decision_at: now(),
+                  decision,
+                  notes: decision === "approved" ? "Approved from local UI." : "Rejected from local UI.",
+                });
+                await api.post(`/incidents/${record.id}/status-updates`, {
+                  timestamp: now(),
+                  role: "incident_commander",
+                  status: decision === "approved" ? "mitigating" : "blocked",
+                  message:
+                    decision === "approved"
+                      ? "Recovery action approved by human operator."
+                      : "Recovery action rejected by human operator.",
+                });
+                await refreshAll();
+              }}
+              onClose={async () => {
+                await api.post(`/incidents/${record.id}/close`, {
+                  closed_at: now(),
+                  role: "incident_commander",
+                  message: "Closed from local UI after operator review.",
+                });
+                await refreshAll();
+              }}
+              onReopen={async () => {
+                await api.patch(`/incidents/${record.id}`, {
+                  status: "triaging",
+                  current_status: "Reopened from local UI for additional review.",
+                });
+                await api.post(`/incidents/${record.id}/timeline`, {
+                  timestamp: now(),
+                  role: "incident_commander",
+                  status: "triaging",
+                  text: "Reopened from local UI.",
+                });
+                await refreshAll();
+              }}
+            />
+          ) : (
+            <div className="rounded-md border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
+              Select or create an incident.
+            </div>
+          )}
+        </section>
+      </main>
+
+      {isManualOpen && (
+        <ManualIncidentModal
+          onClose={() => setManualOpen(false)}
+          onCreate={async (payload) => {
+            const created = await api.post("/incidents", payload);
+            setManualOpen(false);
+            await loadList("all");
+            setSelectedId(created.id);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function IncidentDetail({
+  record,
+  parsed,
+  pendingApprovals,
+  report,
+  onReport,
+  onApproval,
+  onClose,
+  onReopen,
+}: {
+  record: IncidentRecord;
+  parsed: ParsedRecord;
+  pendingApprovals: Array<Record<string, string>>;
+  report: string;
+  onReport: () => Promise<void>;
+  onApproval: (decision: "approved" | "rejected") => Promise<void>;
+  onClose: () => Promise<void>;
+  onReopen: () => Promise<void>;
+}) {
+  const metadata = record.metadata;
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <StatusBadge status={metadata.status} />
+              <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium">{metadata.severity}</span>
+              <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium">{metadata.environment}</span>
+            </div>
+            <h2 className="break-words text-xl font-semibold">{metadata.title}</h2>
+            <p className="mt-1 text-sm text-zinc-500">
+              {metadata.affected_service} · {metadata.ownership?.team} · {metadata.ownership?.namespace}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {metadata.status === "closed" ? (
+              <Button variant="outline" onClick={onReopen}>Reopen</Button>
+            ) : (
+              <Button variant="outline" onClick={onClose}>Close</Button>
+            )}
+            <Button variant="outline" onClick={onReport} disabled={!metadata.post_incident_report}>
+              <FileText className="h-4 w-4" /> Load report
+            </Button>
+          </div>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          <InfoTile label="First signal" value={formatTime(metadata.first_signal_at)} />
+          <InfoTile label="Created" value={formatTime(metadata.created_at)} />
+          <InfoTile label="Closed" value={metadata.closed_at ? formatTime(metadata.closed_at) : "Open"} />
+        </div>
+      </Panel>
+
+      {pendingApprovals.length > 0 && (
+        <Panel className="border-amber-300 bg-amber-50">
+          <div className="mb-3 flex items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 font-semibold text-amber-950">
+                <ShieldAlert className="h-4 w-4" /> Pending approval
+              </div>
+              <p className="text-sm text-amber-800">
+                {pendingApprovals[0].Action || "Protected action"} requested by{" "}
+                {pendingApprovals[0]["Requested By"] || "unknown"}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button className="bg-emerald-700 hover:bg-emerald-800" onClick={() => onApproval("approved")}>
+                <Check className="h-4 w-4" /> Approve
+              </Button>
+              <Button className="bg-red-700 hover:bg-red-800" onClick={() => onApproval("rejected")}>
+                <X className="h-4 w-4" /> Reject
+              </Button>
+            </div>
+          </div>
+          <div className="text-xs text-amber-800">{pendingApprovals[0].Notes}</div>
+        </Panel>
+      )}
+
+      <div className="grid gap-4 xl:grid-cols-[1.2fr_.8fr]">
+        <Panel title="Timeline">
+          <div className="space-y-2">
+            {parsed.timeline.map((item, index) => (
+              <div key={index} className="grid grid-cols-[150px_130px_110px_1fr] gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-2 text-sm">
+                <span className="text-zinc-500">{formatTime(item.time)}</span>
+                <span className="font-medium">{item.role}</span>
+                <StatusBadge status={item.status} />
+                <span>{item.text}</span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+        <Panel title="Agent assignments">
+          <div className="grid gap-2">
+            {Object.entries(metadata.roles || {}).map(([slot, role]) => (
+              <div key={slot} className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm">
+                <span className="text-zinc-500">{slot}</span>
+                <span className="font-medium">{String(role)}</span>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      </div>
+
+      <div className="grid gap-4 xl:grid-cols-2">
+        <TablePanel title="Decisions" rows={parsed.decisions} />
+        <TablePanel title="Actions" rows={parsed.actions} />
+        <TablePanel title="Approvals" rows={parsed.approvals} />
+        <TablePanel title="Evidence" rows={parsed.evidence} />
+        <TablePanel title="Communications" rows={parsed.communications} />
+        <Panel title="Post-incident report">
+          {report ? (
+            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-3 text-xs text-zinc-50">{report}</pre>
+          ) : (
+            <div className="text-sm text-zinc-500">{metadata.post_incident_report || "No report linked."}</div>
+          )}
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+function ManualIncidentModal({
+  onClose,
+  onCreate,
+}: {
+  onClose: () => void;
+  onCreate: (payload: unknown) => Promise<void>;
+}) {
+  const [service, setService] = useState("frontend-proxy");
+  const [type, setType] = useState("manual-demo-incident");
+  const [severity, setSeverity] = useState("sev3");
+  const [summary, setSummary] = useState("Manual demo incident created from the UI.");
+  const [error, setError] = useState("");
+  return (
+    <div className="fixed inset-0 z-20 flex items-center justify-center bg-black/40 p-4">
+      <div className="w-full max-w-xl rounded-md border border-zinc-300 bg-white p-4 shadow-xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="text-lg font-semibold">New manual incident</h3>
+          <button className="rounded px-2 py-1 text-sm hover:bg-zinc-100" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        {error && <div className="mb-3 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+        <div className="grid gap-3">
+          <Field label="Incident type" value={type} onChange={setType} />
+          <Field label="Affected service" value={service} onChange={setService} />
+          <label className="grid gap-1 text-sm">
+            <span className="font-medium">Severity</span>
+            <select className="rounded-md border border-zinc-300 px-3 py-2" value={severity} onChange={(event) => setSeverity(event.target.value)}>
+              <option>sev1</option>
+              <option>sev2</option>
+              <option>sev3</option>
+              <option>sev4</option>
+            </select>
+          </label>
+          <label className="grid gap-1 text-sm">
+            <span className="font-medium">Summary</span>
+            <textarea className="min-h-24 rounded-md border border-zinc-300 px-3 py-2" value={summary} onChange={(event) => setSummary(event.target.value)} />
+          </label>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button
+            onClick={() => {
+              onCreate({
+                incident_type_id: type,
+                severity,
+                affected_service: service,
+                environment: "local",
+                ownership: { team: "demo-platform", namespace: "otel-demo" },
+                roles: {
+                  commander: "incident_commander",
+                  investigation: "investigation_lead",
+                  operations: "operations_lead",
+                  communications: "communications_lead",
+                  scribe: "scribe",
+                },
+                signals: [{ source: "manual", name: "ManualIncident", observed_at: now() }],
+                resources: [{ api_version: "v1", kind: "Service", namespace: "otel-demo", name: service }],
+                summary,
+                current_status: "Manual incident created from the UI.",
+              }).catch((err: Error) => setError(err.message));
+            }}
+          >
+            Create
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Button({
+  children,
+  onClick,
+  variant = "default",
+  className = "",
+  disabled = false,
+}: {
+  children: React.ReactNode;
+  onClick?: () => void;
+  variant?: "default" | "outline";
+  className?: string;
+  disabled?: boolean;
+}) {
+  const base = "inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium disabled:opacity-50";
+  const styles =
+    variant === "outline"
+      ? "border border-zinc-300 bg-white text-zinc-950 hover:bg-zinc-50"
+      : "bg-zinc-950 text-white hover:bg-zinc-800";
+  return (
+    <button className={`${base} ${styles} ${className}`} onClick={onClick} disabled={disabled}>
+      {children}
+    </button>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="grid gap-1 text-sm">
+      <span className="font-medium">{label}</span>
+      <input className="rounded-md border border-zinc-300 px-3 py-2" value={value} onChange={(event) => onChange(event.target.value)} />
+    </label>
+  );
+}
+
+function Panel({ title, children, className = "" }: { title?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <section className={`rounded-md border border-zinc-300 bg-white p-4 ${className}`}>
+      {title && <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">{title}</h3>}
+      {children}
+    </section>
+  );
+}
+
+function TablePanel({ title, rows }: { title: string; rows: Array<Record<string, string>> }) {
+  return (
+    <Panel title={title}>
+      {rows.length > 0 ? (
+        <div className="max-h-80 overflow-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 bg-zinc-100">
+              <tr>
+                {Object.keys(rows[0]).map((key) => (
+                  <th key={key} className="border-b border-zinc-300 px-2 py-2 font-medium text-zinc-600">
+                    {key}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={index} className="border-b border-zinc-200">
+                  {Object.values(row).map((value, cell) => (
+                    <td key={cell} className="max-w-80 px-2 py-2 align-top">
+                      {value}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="text-sm text-zinc-500">No entries.</div>
+      )}
+    </Panel>
+  );
+}
+
+function InfoTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+      <div className="text-xs text-zinc-500">{label}</div>
+      <div className="mt-1 text-sm font-medium">{value}</div>
+    </div>
+  );
+}
+
+function StatusBadge({ status }: { status: string }) {
+  const palette: Record<string, string> = {
+    detected: "bg-sky-100 text-sky-800",
+    triaging: "bg-indigo-100 text-indigo-800",
+    mitigating: "bg-amber-100 text-amber-900",
+    monitoring: "bg-violet-100 text-violet-800",
+    resolved: "bg-emerald-100 text-emerald-800",
+    closed: "bg-zinc-200 text-zinc-700",
+    blocked: "bg-red-100 text-red-800",
+  };
+  return (
+    <span className={`inline-flex w-fit rounded px-2 py-1 text-xs font-medium ${palette[status] || "bg-zinc-100 text-zinc-700"}`}>
+      {status || "unknown"}
+    </span>
+  );
+}
+
+function parseRecord(markdown: string): ParsedRecord {
+  return {
+    timeline: parseTimeline(section(markdown, "Timeline")),
+    decisions: parseTable(section(markdown, "Decisions")),
+    actions: parseTable(section(markdown, "Actions")),
+    approvals: parseTable(section(markdown, "Approvals")),
+    evidence: parseTable(section(markdown, "Evidence")),
+    communications: parseTable(section(markdown, "Communications")),
+  };
+}
+
+function section(markdown: string, title: string) {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((line) => line === `## ${title}`);
+  if (start < 0) return "";
+  let end = lines.length;
+  for (let index = start + 1; index < lines.length; index += 1) {
+    if (lines[index].startsWith("## ")) {
+      end = index;
+      break;
+    }
+  }
+  return lines.slice(start + 1, end).join("\n").trim();
+}
+
+function parseTimeline(text: string) {
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => {
+      const parts = line.slice(2).split(" | ");
+      return {
+        time: parts[0] || "",
+        role: parts[1] || "",
+        status: parts[2] || "",
+        text: parts.slice(3).join(" | "),
+      };
+    });
+}
+
+function parseTable(text: string) {
+  const rows = text
+    .split("\n")
+    .filter((line) => line.startsWith("|"))
+    .map((line) => line.split("|").slice(1, -1).map((cell) => cell.trim()));
+  if (rows.length < 2) return [];
+  const headers = rows[0];
+  return rows
+    .slice(2)
+    .filter((row) => row.some(Boolean))
+    .map((row) => Object.fromEntries(headers.map((header, index) => [header, row[index] || ""])));
+}
+
+function latestPendingApprovals(rows: Array<Record<string, string>>) {
+  const latestByAction = new Map<string, Record<string, string>>();
+  rows.forEach((row) => latestByAction.set(row.Action || "__unknown__", row));
+  return Array.from(latestByAction.values()).filter((row) => {
+    const decision = (row.Decision || "").toLowerCase();
+    return !decision || decision === "pending";
+  });
+}
+
+function now() {
+  return new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function formatTime(value: string) {
+  if (!value) return "";
+  return value.replace("T", " ").replace("Z", " UTC");
+}
+
+createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>,
+);

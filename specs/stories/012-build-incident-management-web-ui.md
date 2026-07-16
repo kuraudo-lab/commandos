@@ -19,8 +19,8 @@ Scope:
 
 Acceptance criteria:
 
-- The UI lists active and closed incidents. Implemented at `/` in the record
-  service UI.
+- The UI lists active and closed incidents. Implemented at `/` in the
+  independent web UI service.
 - The UI shows a single incident detail view with timeline and agent activity.
   Implemented with timeline, assignment, decision, action, approval, evidence,
   communication, and report panels.
@@ -31,15 +31,14 @@ Acceptance criteria:
 - The UI can display generated status updates and post-incident reports.
   Implemented through timeline/status panels and `GET /reports/{report_path}`.
 - The UI can be used in the end-to-end demo without direct API calls.
-  Implemented with `make record-service-seed` and `make record-service-run`.
+  Partially implemented with `make record-service-seed`, `make record-service-run`,
+  and `make record-ui-run`.
 
 Implemented files:
 
-- `agents/record_service/static/index.html`: React/Tailwind operator UI served
-  by the record service.
+- `agents/web_ui`: independent Vite React/Tailwind operator UI.
+- `agents/web_ui/README.md`: local UI workflow.
 - `scripts/seed-incident-records.py`: local mock incident and report seeding.
-- `agents/record_service/app.py`: static UI route.
-- `agents/record_service/README.md`: local UI workflow.
 - `tests/test_incident_record_service.py`: UI route and seeded data coverage.
 
 Validation:
@@ -47,6 +46,10 @@ Validation:
 ```sh
 make test
 make record-service-seed
+make record-ui-install
+make record-ui-build
+make record-service-run
+make record-ui-run
 make incident-record-format-validate
 ```
 
@@ -57,9 +60,10 @@ Implementation notes:
 - Make pending human actions obvious.
 - The UI should be complete enough for the demo workflow, without requiring a
   polished production product surface.
-- Keep the current UI served from the record service for the local demo. A
-  separate frontend build can be split out later if deployment requirements
-  justify it.
+- Keep the UI as an independent service. The record service should remain a
+  backend API and persistence owner only.
+- This story is still in progress until the UI service packaging and Kubernetes
+  deployment path are completed.
 
 Out of scope:
 
