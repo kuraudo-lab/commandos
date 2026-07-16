@@ -31,8 +31,7 @@ Acceptance criteria:
 - The UI can display generated status updates and post-incident reports.
   Implemented through timeline/status panels and `GET /reports/{report_path}`.
 - The UI can be used in the end-to-end demo without direct API calls.
-  Partially implemented with `make record-service-seed`, `make record-service-run`,
-  and `make record-ui-run`.
+  Partially implemented with `make up local` and `make serve local`.
 
 Implemented files:
 
@@ -45,12 +44,8 @@ Validation:
 
 ```sh
 make test
-make record-service-seed
-make record-ui-install
-make record-ui-build
-make record-service-run
-make record-ui-run
-make incident-record-format-validate
+make validate
+make serve local
 ```
 
 Implementation notes:

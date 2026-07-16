@@ -7,8 +7,8 @@ record files directly.
 Run locally:
 
 ```sh
-make record-service-seed
-make record-service-run
+make seed local
+make serve local
 ```
 
 Default storage paths:
@@ -34,8 +34,8 @@ Core APIs:
 - `POST /incidents/{incident_id}/communications`: append a communication row.
 - `GET /reports/{report_path}`: fetch a generated post-incident report.
 
-The operator UI is a separate service under `agents/web_ui`. Run it with
-`make record-ui-run` after the record service is running.
+The operator UI is a separate service under `agents/web_ui`. `make serve local`
+starts both the record API and the UI for local demos.
 
 Storage design:
 

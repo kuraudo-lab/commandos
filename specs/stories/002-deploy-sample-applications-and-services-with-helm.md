@@ -40,7 +40,7 @@ Implementation notes:
 - Deploy the local demo app stack with:
 
   ```sh
-  make apps-up
+  make up local
   ```
 
 - Check deployment status with:
@@ -52,7 +52,7 @@ Implementation notes:
 - Run smoke checks with:
 
   ```sh
-  make apps-smoke
+  make verify local
   ```
 
   This verifies the core rollouts, PostgreSQL, Valkey-compatible cart storage,
@@ -61,18 +61,18 @@ Implementation notes:
 - The first local deployment may exceed the chart's Deployment progress
   deadline while minikube pulls all demo images. If pods continue moving from
   `ContainerCreating` to `Running`, wait for image pulls to finish and rerun
-  `make apps-up`; Helm upgrades are idempotent for this release.
+  `make up local`; Helm upgrades are idempotent for this release.
 
 - Uninstall the demo app stack with:
 
   ```sh
-  make apps-down
+  make down local
   ```
 
 - Forward the demo frontend with:
 
   ```sh
-  make apps-port-forward
+  make ports local
   ```
 
 - The initial local deployment uses

@@ -18,7 +18,7 @@ Implementation notes:
 - Deploy the local observability stack with:
 
   ```sh
-  make observability-up
+  make up local
   ```
 
   This creates the independent `observability` namespace and deploys:
@@ -32,13 +32,13 @@ Implementation notes:
 - Check observability status with:
 
   ```sh
-  make observability-status
+  make status local
   ```
 
 - Run observability smoke checks with:
 
   ```sh
-  make observability-smoke
+  make verify local
   ```
 
   The smoke test verifies component rollouts, Grafana/Prometheus/Loki/Tempo
@@ -48,7 +48,7 @@ Implementation notes:
 - Access the Story 3 Grafana instance with:
 
   ```sh
-  make observability-port-forward
+  make ports local
   ```
 
   Then open `http://localhost:3000` and log in with `admin` / `admin`.
@@ -56,7 +56,7 @@ Implementation notes:
 - To open both the demo app and the Story 3 Grafana with one command, run:
 
   ```sh
-  make local-port-forward
+  make ports local
   ```
 
   This forwards the demo frontend to `http://localhost:8080` and Grafana to
@@ -74,7 +74,7 @@ Implementation notes:
 - The local OpenTelemetry Demo is connected to the observability namespace with:
 
   ```sh
-  make apps-connect-observability
+  make up local
   ```
 
   This applies `apps/opentelemetry-demo/values-observability.yaml`, which
@@ -104,7 +104,7 @@ Implementation notes:
 - Tear down the observability stack with:
 
   ```sh
-  make observability-down
+  make down local
   ```
 
   This first reconnects the OpenTelemetry Demo to its local-only values and then

@@ -1,3 +1,12 @@
+ENV ?= local
+
+ifneq (,$(filter local,$(MAKECMDGOALS)))
+ENV := local
+endif
+ifneq (,$(filter cloud,$(MAKECMDGOALS)))
+ENV := cloud
+endif
+
 MINIKUBE_PROFILE ?= kuraudo-lab
 MINIKUBE_DRIVER ?= qemu2
 MINIKUBE_CPUS ?= 4
@@ -8,14 +17,18 @@ MINIKUBE_EXTRA_ARGS ?=
 MINIKUBE_HTTP_PROXY ?=
 MINIKUBE_HTTPS_PROXY ?= $(MINIKUBE_HTTP_PROXY)
 MINIKUBE_NO_PROXY ?= localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.svc,.cluster.local
+
 APP_NAMESPACE ?= otel-demo
+OBS_NAMESPACE ?= observability
+HELM_WAIT_TIMEOUT ?= 30m
+OBS_HELM_WAIT_TIMEOUT ?= 20m
+
 OTEL_DEMO_RELEASE ?= otel-demo
 OTEL_DEMO_CHART ?= open-telemetry/opentelemetry-demo
 OTEL_DEMO_CHART_VERSION ?= 0.40.9
 OTEL_DEMO_VALUES ?= apps/opentelemetry-demo/values-local.yaml
 OTEL_DEMO_OBSERVABILITY_VALUES ?= apps/opentelemetry-demo/values-observability.yaml
-OBS_NAMESPACE ?= observability
-OBS_HELM_WAIT_TIMEOUT ?= 20m
+
 LOKI_RELEASE ?= observability-loki
 LOKI_CHART ?= grafana/loki
 LOKI_CHART_VERSION ?= 7.0.0
@@ -36,7 +49,6 @@ GRAFANA_RELEASE ?= observability-grafana
 GRAFANA_CHART ?= grafana/grafana
 GRAFANA_CHART_VERSION ?= 10.5.15
 GRAFANA_VALUES ?= observability/grafana/values-local.yaml
-HELM_WAIT_TIMEOUT ?= 30m
 
 KUBERNETES_VERSION_ARG := $(if $(MINIKUBE_KUBERNETES_VERSION),--kubernetes-version=$(MINIKUBE_KUBERNETES_VERSION),)
 MINIKUBE_HTTP_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env HTTP_PROXY=$(MINIKUBE_HTTP_PROXY) --docker-env http_proxy=$(MINIKUBE_HTTP_PROXY),)
@@ -44,162 +56,160 @@ MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PRO
 MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
 MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
 
-.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-ready local-up local-status local-down local-port-forward verify test agent-config-validate incident-record-format-validate record-service-seed record-service-run record-ui-install record-ui-build record-ui-run record-ui-demo apps-up apps-connect-observability apps-disconnect-observability apps-status apps-smoke apps-down apps-port-forward observability-up observability-status observability-smoke observability-down observability-port-forward
+.PHONY: help local cloud up down status verify ports serve test validate tools seed \
+	_check-local-tools _check-driver-tools _check-helm-tools _helm-repos \
+	_up-local _down-local _status-local _verify-local _ports-local _serve-local \
+	_tools-local _seed-local _up-cloud _down-cloud _status-cloud _verify-cloud \
+	_apps-up _apps-status _apps-smoke _apps-down _observability-up \
+	_observability-status _observability-smoke _observability-down
 
 help:
-	@echo "Kuraudo Lab local workflows"
+	@echo "Kuraudo Lab workflows"
 	@echo ""
-	@echo "Targets:"
-	@echo "  make install-minikube  Check and install minikube"
-	@echo "  make install-local-driver  Check and install the selected minikube driver dependency"
-	@echo "  make install-helm      Install Helm"
-	@echo "  make local-ready   Install tools, start minikube, deploy local demo, and verify"
-	@echo "  make local-up      Start the local minikube cluster"
-	@echo "  make local-status  Show local minikube cluster status"
-	@echo "  make local-down    Delete the local minikube cluster"
-	@echo "  make local-port-forward  Forward demo app and Grafana locally"
-	@echo "  make verify        Run local smoke checks"
-	@echo "  make test          Run Python tests"
-	@echo "  make agent-config-validate  Validate the agent system configuration"
-	@echo "  make incident-record-format-validate  Validate incident record examples"
-	@echo "  make record-service-seed  Seed local mock incidents"
-	@echo "  make record-service-run  Run the incident record FastAPI service"
-	@echo "  make record-ui-install  Install web UI dependencies"
-	@echo "  make record-ui-build  Build the incident management web UI"
-	@echo "  make record-ui-run  Run the incident management web UI service"
-	@echo "  make record-ui-demo  Seed mock incidents and run the web UI service"
-	@echo "  make apps-up       Deploy the OpenTelemetry Demo"
-	@echo "  make apps-status   Show OpenTelemetry Demo status"
-	@echo "  make apps-smoke    Run basic OpenTelemetry Demo smoke checks"
-	@echo "  make apps-down     Uninstall the OpenTelemetry Demo"
-	@echo "  make apps-port-forward  Forward the demo frontend to localhost:8080"
-	@echo "  make observability-up  Deploy LGTM observability stack"
-	@echo "  make observability-status  Show LGTM observability status"
-	@echo "  make observability-smoke  Run LGTM observability smoke checks"
-	@echo "  make observability-down  Uninstall LGTM observability stack"
-	@echo "  make observability-port-forward  Forward Grafana to localhost:3000"
+	@echo "Usage:"
+	@echo "  make up local      Build the full local demo environment"
+	@echo "  make down local    Delete the full local demo environment"
+	@echo "  make status local  Show local cluster and release status"
+	@echo "  make verify local  Run local smoke checks and config validation"
+	@echo "  make ports local   Forward demo app and Grafana"
+	@echo "  make serve local   Run local record API and React UI"
+	@echo "  make test          Run unit tests"
+	@echo "  make validate      Run config, record-format, Python, and UI build checks"
 	@echo ""
-	@echo "Parameters:"
-	@echo "  MINIKUBE_PROFILE=$(MINIKUBE_PROFILE)"
-	@echo "  MINIKUBE_DRIVER=$(MINIKUBE_DRIVER)"
-	@echo "  MINIKUBE_CPUS=$(MINIKUBE_CPUS)"
-	@echo "  MINIKUBE_MEMORY=$(MINIKUBE_MEMORY)"
-	@echo "  MINIKUBE_DISK_SIZE=$(MINIKUBE_DISK_SIZE)"
-	@echo "  MINIKUBE_KUBERNETES_VERSION=$(MINIKUBE_KUBERNETES_VERSION)"
-	@echo "  MINIKUBE_EXTRA_ARGS=$(MINIKUBE_EXTRA_ARGS)"
-	@echo "  MINIKUBE_HTTP_PROXY=$(MINIKUBE_HTTP_PROXY)"
-	@echo "  MINIKUBE_HTTPS_PROXY=$(MINIKUBE_HTTPS_PROXY)"
-	@echo "  MINIKUBE_NO_PROXY=$(MINIKUBE_NO_PROXY)"
-	@echo "  APP_NAMESPACE=$(APP_NAMESPACE)"
-	@echo "  OTEL_DEMO_RELEASE=$(OTEL_DEMO_RELEASE)"
-	@echo "  OTEL_DEMO_CHART_VERSION=$(OTEL_DEMO_CHART_VERSION)"
-	@echo "  OBS_NAMESPACE=$(OBS_NAMESPACE)"
-	@echo "  HELM_WAIT_TIMEOUT=$(HELM_WAIT_TIMEOUT)"
-	@echo "  OBS_HELM_WAIT_TIMEOUT=$(OBS_HELM_WAIT_TIMEOUT)"
+	@echo "Cloud workflow placeholders are available with ENV=cloud or 'cloud',"
+	@echo "but Story 7/1 cloud implementation is not complete yet."
+	@echo ""
+	@echo "Selected environment: $(ENV)"
 
-install-minikube:
+local cloud:
+	@:
+
+up:
+	$(MAKE) _up-$(ENV)
+
+down:
+	$(MAKE) _down-$(ENV)
+
+status:
+	$(MAKE) _status-$(ENV)
+
+verify:
+	$(MAKE) _verify-$(ENV)
+
+ports:
+	$(MAKE) _ports-$(ENV)
+
+serve:
+	$(MAKE) _serve-$(ENV)
+
+tools:
+	$(MAKE) _tools-$(ENV)
+
+seed:
+	$(MAKE) _seed-$(ENV)
+
+test:
+	uv run pytest
+
+validate:
+	uv run pytest
+	uv run python scripts/validate-agent-config.py
+	uv run python scripts/validate-incident-records.py
+	uv run python -m compileall agents scripts tests
+	cd agents/web_ui && npm install
+	cd agents/web_ui && npm run build
+
+_up-local: _tools-local _helm-repos
+	$(MAKE) _start-minikube
+	$(MAKE) _observability-up
+	$(MAKE) _verify-local
+	cd agents/web_ui && npm install
+	cd agents/web_ui && npm run build
+	$(MAKE) _seed-local
+
+_down-local:
+	@if command -v minikube >/dev/null; then \
+		echo "Deleting minikube profile '$(MINIKUBE_PROFILE)'"; \
+		minikube delete --profile=$(MINIKUBE_PROFILE); \
+	else \
+		echo "minikube is not installed; skipping cluster delete"; \
+	fi
+	rm -rf .incident-state
+
+_status-local: _check-helm-tools
+	minikube status --profile=$(MINIKUBE_PROFILE)
+	kubectl cluster-info --context $(MINIKUBE_PROFILE)
+	helm list --namespace $(APP_NAMESPACE)
+	helm list --namespace $(OBS_NAMESPACE)
+	kubectl get pods,svc --namespace $(APP_NAMESPACE)
+	kubectl get pods,svc --namespace $(OBS_NAMESPACE)
+
+_verify-local:
+	APP_NAMESPACE=$(APP_NAMESPACE) ./scripts/smoke-opentelemetry-demo.sh
+	OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/smoke-observability.sh
+	uv run python scripts/validate-agent-config.py
+	uv run python scripts/validate-incident-records.py
+
+_ports-local: _check-local-tools
+	APP_NAMESPACE=$(APP_NAMESPACE) OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/port-forward-local.sh
+
+_serve-local:
+	PYTHONPATH=. uv run python scripts/seed-incident-records.py --reset
+	@echo "Starting record API on http://127.0.0.1:8090"
+	@echo "Starting web UI on http://127.0.0.1:8091"
+	@set -e; \
+	PYTHONPATH=. uv run uvicorn agents.record_service.app:app --host 127.0.0.1 --port 8090 & \
+	RECORD_PID=$$!; \
+	cd agents/web_ui && npm run dev & \
+	UI_PID=$$!; \
+	trap 'kill $$RECORD_PID $$UI_PID 2>/dev/null || true' INT TERM EXIT; \
+	wait
+
+_tools-local:
 	./scripts/install-minikube.sh
-
-install-local-driver:
 	MINIKUBE_DRIVER=$(MINIKUBE_DRIVER) ./scripts/install-local-driver.sh
-
-install-helm:
 	./scripts/install-helm.sh
 
-check-local-tools:
-	@command -v minikube >/dev/null || { echo "minikube is required"; exit 1; }
-	@command -v kubectl >/dev/null || { echo "kubectl is required"; exit 1; }
+_seed-local:
+	PYTHONPATH=. uv run python scripts/seed-incident-records.py --reset
 
-check-helm-tools: check-local-tools
-	@command -v helm >/dev/null || { echo "helm is required. Run: make install-helm"; exit 1; }
-
-helm-repos: check-helm-tools
-	helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts || true
-	helm repo add grafana https://grafana.github.io/helm-charts || true
-	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts || true
-	helm repo update open-telemetry grafana prometheus-community
-
-local-ready:
-	$(MAKE) install-minikube
-	$(MAKE) install-local-driver
-	$(MAKE) install-helm
-	$(MAKE) local-up
-	$(MAKE) observability-up
-	$(MAKE) verify
-
-check-driver-tools:
-	@if [ "$(MINIKUBE_DRIVER)" = "docker" ] && ! command -v docker >/dev/null; then \
-		echo "docker driver selected but docker is not on PATH."; \
-		echo "Install Docker Desktop, or run: make install-local-driver MINIKUBE_DRIVER=qemu2"; \
-		exit 1; \
-	fi
-	@if [ "$(MINIKUBE_DRIVER)" = "qemu2" ] && ! command -v qemu-system-aarch64 >/dev/null && ! command -v qemu-system-x86_64 >/dev/null; then \
-		echo "qemu2 driver selected but qemu is not on PATH."; \
-		echo "Run: make install-local-driver MINIKUBE_DRIVER=qemu2"; \
-		exit 1; \
-	fi
-	@if [ "$(MINIKUBE_DRIVER)" = "vfkit" ] && ! command -v vfkit >/dev/null; then \
-		echo "vfkit driver selected but vfkit is not on PATH."; \
-		echo "Run: make install-local-driver MINIKUBE_DRIVER=vfkit"; \
-		exit 1; \
-	fi
-
-local-up: check-local-tools check-driver-tools
+_start-minikube: _check-local-tools _check-driver-tools
 	@echo "Starting minikube profile '$(MINIKUBE_PROFILE)' with driver '$(MINIKUBE_DRIVER)'"
 	minikube start --profile=$(MINIKUBE_PROFILE) --driver=$(MINIKUBE_DRIVER) --cpus=$(MINIKUBE_CPUS) --memory=$(MINIKUBE_MEMORY) --disk-size=$(MINIKUBE_DISK_SIZE) $(KUBERNETES_VERSION_ARG) $(MINIKUBE_PROXY_ARGS) $(MINIKUBE_EXTRA_ARGS)
 	minikube profile $(MINIKUBE_PROFILE)
 	kubectl config use-context $(MINIKUBE_PROFILE)
 
-local-status: check-local-tools
-	minikube status --profile=$(MINIKUBE_PROFILE)
-	kubectl cluster-info --context $(MINIKUBE_PROFILE)
+_check-local-tools:
+	@command -v minikube >/dev/null || { echo "minikube is required. Run: make tools local"; exit 1; }
+	@command -v kubectl >/dev/null || { echo "kubectl is required"; exit 1; }
 
-local-down:
-	@command -v minikube >/dev/null || { echo "minikube is required"; exit 1; }
-	@echo "Deleting minikube profile '$(MINIKUBE_PROFILE)'"
-	minikube delete --profile=$(MINIKUBE_PROFILE)
+_check-driver-tools:
+	@if [ "$(MINIKUBE_DRIVER)" = "docker" ] && ! command -v docker >/dev/null; then \
+		echo "docker driver selected but docker is not on PATH."; \
+		echo "Use MINIKUBE_DRIVER=qemu2 or install Docker."; \
+		exit 1; \
+	fi
+	@if [ "$(MINIKUBE_DRIVER)" = "qemu2" ] && ! command -v qemu-system-aarch64 >/dev/null && ! command -v qemu-system-x86_64 >/dev/null; then \
+		echo "qemu2 driver selected but qemu is not on PATH."; \
+		echo "Run: make tools local MINIKUBE_DRIVER=qemu2"; \
+		exit 1; \
+	fi
+	@if [ "$(MINIKUBE_DRIVER)" = "vfkit" ] && ! command -v vfkit >/dev/null; then \
+		echo "vfkit driver selected but vfkit is not on PATH."; \
+		echo "Run: make tools local MINIKUBE_DRIVER=vfkit"; \
+		exit 1; \
+	fi
 
-local-port-forward: check-local-tools
-	APP_NAMESPACE=$(APP_NAMESPACE) OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/port-forward-local.sh
+_check-helm-tools: _check-local-tools
+	@command -v helm >/dev/null || { echo "helm is required. Run: make tools local"; exit 1; }
 
-verify: apps-smoke observability-smoke
+_helm-repos: _check-helm-tools
+	helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts || true
+	helm repo add grafana https://grafana.github.io/helm-charts || true
+	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts || true
+	helm repo update open-telemetry grafana prometheus-community
 
-test:
-	uv run pytest
-
-agent-config-validate:
-	uv run python scripts/validate-agent-config.py
-
-incident-record-format-validate:
-	uv run python scripts/validate-incident-records.py
-
-record-service-seed:
-	PYTHONPATH=. uv run python scripts/seed-incident-records.py --reset
-
-record-service-run:
-	PYTHONPATH=. uv run uvicorn agents.record_service.app:app --host 127.0.0.1 --port 8090 --reload
-
-record-ui-install:
-	cd agents/web_ui && npm install
-
-record-ui-build:
-	cd agents/web_ui && npm run build
-
-record-ui-run:
-	cd agents/web_ui && npm run dev
-
-record-ui-demo: record-service-seed record-ui-run
-
-apps-up: helm-repos
-	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
-		--version $(OTEL_DEMO_CHART_VERSION) \
-		--namespace $(APP_NAMESPACE) \
-		--create-namespace \
-		--values $(OTEL_DEMO_VALUES) \
-		--wait \
-		--timeout $(HELM_WAIT_TIMEOUT)
-
-apps-connect-observability: helm-repos
+_apps-up:
 	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
 		--version $(OTEL_DEMO_CHART_VERSION) \
 		--namespace $(APP_NAMESPACE) \
@@ -209,22 +219,17 @@ apps-connect-observability: helm-repos
 		--wait \
 		--timeout $(HELM_WAIT_TIMEOUT)
 
-apps-disconnect-observability: apps-up
-
-apps-status: check-helm-tools
+_apps-status:
 	helm status $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE)
 	kubectl get pods,svc --namespace $(APP_NAMESPACE)
 
-apps-smoke: check-local-tools
+_apps-smoke:
 	APP_NAMESPACE=$(APP_NAMESPACE) ./scripts/smoke-opentelemetry-demo.sh
 
-apps-down: check-helm-tools
+_apps-down:
 	helm uninstall $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE) --ignore-not-found
 
-apps-port-forward: check-local-tools
-	kubectl port-forward --namespace $(APP_NAMESPACE) svc/frontend-proxy 8080:8080
-
-observability-up: helm-repos
+_observability-up: _helm-repos
 	kubectl create namespace $(OBS_NAMESPACE) --dry-run=client -o yaml | kubectl apply -f -
 	helm upgrade --install $(LOKI_RELEASE) $(LOKI_CHART) \
 		--version $(LOKI_CHART_VERSION) \
@@ -256,21 +261,23 @@ observability-up: helm-repos
 		--values $(GRAFANA_VALUES) \
 		--wait \
 		--timeout $(OBS_HELM_WAIT_TIMEOUT)
-	$(MAKE) apps-connect-observability
+	$(MAKE) _apps-up
 
-observability-status: check-helm-tools
+_observability-status:
 	helm list --namespace $(OBS_NAMESPACE)
 	kubectl get pods,svc,cm --namespace $(OBS_NAMESPACE)
 
-observability-smoke: check-local-tools
+_observability-smoke:
 	OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/smoke-observability.sh
 
-observability-down: check-helm-tools apps-disconnect-observability
+_observability-down:
+	helm uninstall $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE) --ignore-not-found
 	helm uninstall $(GRAFANA_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(OBS_COLLECTOR_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(PROMETHEUS_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(TEMPO_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(LOKI_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 
-observability-port-forward: check-local-tools
-	kubectl port-forward --namespace $(OBS_NAMESPACE) svc/$(GRAFANA_RELEASE) 3000:80
+_up-cloud _down-cloud _status-cloud _verify-cloud:
+	@echo "ENV=cloud is not implemented yet. See specs/stories/007-support-ali-cloud.md."
+	@exit 2

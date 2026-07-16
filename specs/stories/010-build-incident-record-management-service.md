@@ -30,7 +30,8 @@ Acceptance criteria:
   `tests/test_incident_record_service.py`.
 - The service exposes enough APIs for the agent orchestrator and web UI to
   consume. Documented in `agents/record_service/README.md`.
-- API behavior is covered by focused tests. Run with `make test`.
+- API behavior is covered by focused tests. Run with `make test` or
+  `make validate`.
 
 Implemented files:
 
@@ -40,14 +41,13 @@ Implemented files:
   per-record locks, and update hook.
 - `agents/record_service/README.md`: API and storage design notes.
 - `tests/test_incident_record_service.py`: focused service tests.
-- `Makefile`: `test` and `record-service-run` targets.
+- `Makefile`: `test`, `validate`, and `serve local` targets.
 
 Validation:
 
 ```sh
 make test
-make incident-record-format-validate
-make agent-config-validate
+make validate
 ```
 
 Implementation notes:

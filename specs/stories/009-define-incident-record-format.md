@@ -21,7 +21,7 @@ Acceptance criteria:
 - A complete example incident record exists. Implemented in
   `agents/records/examples/2026-07-13T12-00-00Z-frontend-service-selector-invalid.md`.
 - The example manually walks through the lifecycle from `detected` to `closed`.
-  Verified by `make incident-record-format-validate`.
+  Verified by `make validate`.
 - Every timeline update starts with a timestamp and the role that made the
   update. Verified by `scripts/validate-incident-records.py`.
 - Incident titles start with the first signal timestamp and incident type, for
@@ -37,12 +37,12 @@ Implemented files:
 - `agents/records/examples/2026-07-13T12-00-00Z-frontend-service-selector-invalid.md`:
   complete example record.
 - `scripts/validate-incident-records.py`: offline format validator.
-- `Makefile`: `incident-record-format-validate` target.
+- `Makefile`: `validate` target.
 
 Validation:
 
 ```sh
-make incident-record-format-validate
+make validate
 ```
 
 Implementation notes:

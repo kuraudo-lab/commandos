@@ -7,14 +7,12 @@ proxies `/api/*` requests to the record service during local development.
 Run locally:
 
 ```sh
-make record-service-seed
-make record-ui-install
-make record-service-run
-make record-ui-run
+make up local
+make serve local
 ```
 
-Run `record-service-run` and `record-ui-run` in separate terminals because both
-targets start long-running services.
+Run `make serve local` in its own terminal because it starts long-running
+services.
 
 Open `http://127.0.0.1:8091/`.
 
@@ -37,4 +35,5 @@ Current UI scope:
 - Highlights pending approvals and can append approve/reject decisions.
 - Can create manual incidents.
 - Can close or reopen incidents.
-- Uses seeded Markdown records from `make record-service-seed` for local demos.
+- Uses seeded Markdown records from `make seed local` or `make up local` for
+  local demos.

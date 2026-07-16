@@ -50,7 +50,7 @@ Implemented files:
 Validation:
 
 ```sh
-make agent-config-validate
+make validate
 ```
 
 Implementation notes:
