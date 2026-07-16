@@ -44,7 +44,7 @@ MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PRO
 MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
 MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
 
-.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-ready local-up local-status local-down local-port-forward verify agent-config-validate apps-up apps-connect-observability apps-disconnect-observability apps-status apps-smoke apps-down apps-port-forward observability-up observability-status observability-smoke observability-down observability-port-forward
+.PHONY: help install-minikube install-local-driver install-helm check-local-tools check-driver-tools check-helm-tools helm-repos local-ready local-up local-status local-down local-port-forward verify agent-config-validate incident-record-format-validate apps-up apps-connect-observability apps-disconnect-observability apps-status apps-smoke apps-down apps-port-forward observability-up observability-status observability-smoke observability-down observability-port-forward
 
 help:
 	@echo "Kuraudo Lab local workflows"
@@ -60,6 +60,7 @@ help:
 	@echo "  make local-port-forward  Forward demo app and Grafana locally"
 	@echo "  make verify        Run local smoke checks"
 	@echo "  make agent-config-validate  Validate the agent system configuration"
+	@echo "  make incident-record-format-validate  Validate incident record examples"
 	@echo "  make apps-up       Deploy the OpenTelemetry Demo"
 	@echo "  make apps-status   Show OpenTelemetry Demo status"
 	@echo "  make apps-smoke    Run basic OpenTelemetry Demo smoke checks"
@@ -158,6 +159,9 @@ verify: apps-smoke observability-smoke
 
 agent-config-validate:
 	uv run python scripts/validate-agent-config.py
+
+incident-record-format-validate:
+	uv run python scripts/validate-incident-records.py
 
 apps-up: helm-repos
 	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
