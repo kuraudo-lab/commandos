@@ -11,10 +11,17 @@ make seed local
 make serve local
 ```
 
-Default storage paths:
+Default local storage paths come from `agents/config/common.yaml` plus the
+selected environment overlay:
 
-- `INCIDENT_RECORDS_PATH=.incident-state/incidents`
-- `POSTMORTEM_REPORTS_PATH=.incident-state/reports`
+- `storage.incident_records_path=.data/.incident-state/incidents`
+- `storage.postmortem_reports_path=.data/.incident-state/reports`
+- `storage.generated_runbooks_path=.data/.incident-state/runbooks`
+- `storage.generated_scripts_path=.data/.incident-state/scripts`
+
+Use `AGENT_CONFIG_PATH` to point the service at a different environment config.
+Do not pass independent record/report path overrides; the `storage` section is
+the system's filesystem context contract.
 
 Core APIs:
 
@@ -22,6 +29,8 @@ Core APIs:
 - `GET /incidents?status=active|closed|all`: list incidents.
 - `GET /incidents/{incident_id}`: read a record.
 - `PATCH /incidents/{incident_id}`: update metadata, summary, or current status.
+- `POST /incidents/{incident_id}/approve`: approve a detected incident and move
+  it to `triggered`.
 - `POST /incidents/{incident_id}/close`: close a record and optionally link a
   post-incident report.
 - `POST /incidents/{incident_id}/timeline`: append a timeline update.

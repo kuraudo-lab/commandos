@@ -42,7 +42,16 @@ REQUIRED_SECTIONS = {
     "Communications",
     "Post-Incident Report",
 }
-LIFECYCLE = ["detected", "triaging", "mitigating", "monitoring", "resolved", "closed"]
+LIFECYCLE = [
+    "detected",
+    "triggered",
+    "triaging",
+    "awaiting_approval",
+    "mitigating",
+    "monitoring",
+    "resolved",
+    "closed",
+]
 TIMESTAMP_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 TIMELINE_RE = re.compile(
     r"^- (?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) "

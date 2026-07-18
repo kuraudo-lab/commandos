@@ -55,6 +55,12 @@ class CloseIncidentRequest(BaseModel):
     post_incident_report: str | None = None
 
 
+class ApproveIncidentRequest(BaseModel):
+    approved_at: Timestamp
+    approver: str = Field(default="human_operator", min_length=1)
+    notes: str = "Approved incident response."
+
+
 class TimelineAppendRequest(BaseModel):
     timestamp: Timestamp
     role: str = Field(min_length=1)

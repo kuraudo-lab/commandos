@@ -74,9 +74,11 @@ trap cleanup EXIT INT TERM
 
 start_port_forward demo "$APP_NAMESPACE" frontend-proxy "8080:8080"
 start_port_forward grafana "$OBS_NAMESPACE" observability-grafana "3000:80"
+start_port_forward prometheus "$OBS_NAMESPACE" observability-prometheus-server "9090:80"
 
 wait_for_url "http://127.0.0.1:8080/" "Demo app"
 wait_for_url "http://127.0.0.1:3000/api/health" "Grafana"
+wait_for_url "http://127.0.0.1:9090/-/ready" "Prometheus"
 
 log ""
 log "Forwarding is active. Press Ctrl-C to stop."
@@ -84,6 +86,7 @@ log "Demo app: http://localhost:8080/"
 log "Load Generator: http://localhost:8080/loadgen/"
 log "Feature Flags: http://localhost:8080/feature/"
 log "Grafana: http://localhost:3000/  (admin / admin)"
+log "Prometheus: http://localhost:9090/"
 
 while :; do
   sleep 3600

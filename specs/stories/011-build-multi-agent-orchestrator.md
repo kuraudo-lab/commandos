@@ -13,7 +13,9 @@ Scope:
 - Drive agent work from incident record updates and incident state.
 - Integrate with the incident record management service.
 - Integrate with Kubernetes and observability read-only data sources.
-- Integrate with `chaos/recover-incidents.sh` for approved recovery actions.
+- Integrate approved recovery actions through an agent-safe recovery adapter.
+  Local incident injection scripts are test fixtures and must not be exposed to
+  agents.
 - Use OpenTelemetry to instrument agent decisions, actions, tool calls, and
   errors.
 - Use the OpenAI Python SDK with an OpenAI-compatible model provider.

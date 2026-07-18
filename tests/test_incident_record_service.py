@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from agents.orchestrator.config import configured_storage_paths, load_orchestrator_config
 from agents.record_service.app import create_app
 from agents.record_service.models import TimelineAppendRequest
 from agents.record_service.storage import MarkdownRecordStore
@@ -46,7 +47,7 @@ def create_payload() -> dict:
         "ownership": {"team": "demo-platform", "namespace": "otel-demo"},
         "roles": {
             "commander": "incident_commander",
-            "investigation": "investigation_lead",
+            "investigation": "operations_lead",
             "operations": "operations_lead",
             "communications": "communications_lead",
             "scribe": "scribe",
@@ -88,7 +89,34 @@ def test_create_read_update_close_and_list_incident(tmp_path: Path) -> None:
     record = read_response.json()
     assert record["metadata"]["status"] == "detected"
     assert "## Timeline" in record["markdown"]
+    assert "incident_commander | detected | Incident detected from signal" in record["markdown"]
     assert validate_record(Path(record["path"]), require_full_lifecycle=False) == []
+
+    approve_response = client.post(
+        f"/incidents/{incident_id}/approve",
+        json={
+            "approved_at": "2026-07-13T12:00:30Z",
+            "approver": "human_operator",
+            "notes": "Confirmed this alert should start an incident response.",
+        },
+    )
+    assert approve_response.status_code == 200
+    assert approve_response.json()["metadata"]["status"] == "triggered"
+    assert "start-incident-response" in approve_response.json()["markdown"]
+    assert "Human operator approved and triggered incident response." in approve_response.json()["markdown"]
+    assert approve_response.json()["markdown"].count("start-incident-response") == 1
+
+    duplicate_approve_response = client.post(
+        f"/incidents/{incident_id}/approve",
+        json={
+            "approved_at": "2026-07-13T12:00:45Z",
+            "approver": "human_operator",
+            "notes": "Duplicate approval click.",
+        },
+    )
+    assert duplicate_approve_response.status_code == 200
+    assert duplicate_approve_response.json()["metadata"]["status"] == "triggered"
+    assert duplicate_approve_response.json()["markdown"].count("start-incident-response") == 1
 
     update_response = client.patch(
         f"/incidents/{incident_id}",
@@ -122,6 +150,16 @@ def test_create_read_update_close_and_list_incident(tmp_path: Path) -> None:
     assert [item["id"] for item in closed_response.json()["incidents"]] == [incident_id]
     assert client.get("/incidents?status=active").json()["incidents"] == []
 
+    approve_closed_response = client.post(
+        f"/incidents/{incident_id}/approve",
+        json={
+            "approved_at": "2026-07-13T12:19:00Z",
+            "approver": "human_operator",
+            "notes": "Should not reopen.",
+        },
+    )
+    assert approve_closed_response.status_code == 409
+
 
 def test_append_endpoints_add_rows_without_rewriting_record(tmp_path: Path) -> None:
     client = make_client(tmp_path)
@@ -131,7 +169,7 @@ def test_append_endpoints_add_rows_without_rewriting_record(tmp_path: Path) -> N
         f"/incidents/{incident_id}/timeline",
         json={
             "timestamp": "2026-07-13T12:01:00Z",
-            "role": "investigation_lead",
+            "role": "operations_lead",
             "status": "triaging",
             "text": "Confirmed no endpoints.",
         },
@@ -172,8 +210,8 @@ def test_append_endpoints_add_rows_without_rewriting_record(tmp_path: Path) -> N
                 "time": "2026-07-13T12:05:00Z",
                 "role": "operations_lead",
                 "action": "Recover selector",
-                "command": "chaos/recover-incidents.sh recover frontend-service-selector-invalid",
-                "result": "Exit 0",
+                "command": "",
+                "result": "Proposed remediation steps recorded.",
             },
             "Recover selector",
         ),
@@ -182,7 +220,7 @@ def test_append_endpoints_add_rows_without_rewriting_record(tmp_path: Path) -> N
             {
                 "requested_at": "2026-07-13T12:03:00Z",
                 "requested_by": "incident_commander",
-                "action": "recover-frontend-service-selector-invalid",
+                "action": "frontend-selector-remediation-plan",
                 "approver": "human_operator",
                 "decision_at": "2026-07-13T12:04:00Z",
                 "decision": "approved",
@@ -194,7 +232,7 @@ def test_append_endpoints_add_rows_without_rewriting_record(tmp_path: Path) -> N
             "evidence",
             {
                 "time": "2026-07-13T12:07:00Z",
-                "role": "investigation_lead",
+                "role": "operations_lead",
                 "type": "kubernetes",
                 "reference": "kubectl get endpoints",
                 "summary": "Endpoints restored.",
@@ -217,6 +255,80 @@ def test_append_endpoints_add_rows_without_rewriting_record(tmp_path: Path) -> N
         assert expected in response.json()["markdown"]
 
 
+def test_operations_approval_auto_dispatches_or_blocks(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    approved_id = create_incident(client)
+
+    approved_response = client.post(
+        f"/incidents/{approved_id}/approvals",
+        json={
+            "requested_at": "2026-07-13T12:03:00Z",
+            "requested_by": "incident_commander",
+            "action": "operations-remediation-plan",
+            "approver": "human_operator",
+            "decision_at": "2026-07-13T12:04:00Z",
+            "decision": "approved",
+            "notes": "Approved from test.",
+        },
+    )
+
+    assert approved_response.status_code == 200
+    approved_record = client.get(f"/incidents/{approved_id}").json()
+    assert approved_record["metadata"]["status"] == "mitigating"
+    assert "Assigned approved remediation to operations_lead for execution." in approved_record["markdown"]
+
+    rejected_payload = create_payload()
+    rejected_payload["incident_type_id"] = "frontend-service-selector-invalid-rejected"
+    rejected_response = client.post("/incidents", json=rejected_payload)
+    rejected_id = rejected_response.json()["id"]
+
+    rejection_response = client.post(
+        f"/incidents/{rejected_id}/approvals",
+        json={
+            "requested_at": "2026-07-13T12:03:00Z",
+            "requested_by": "incident_commander",
+            "action": "operations-remediation-plan",
+            "approver": "human_operator",
+            "decision_at": "2026-07-13T12:04:00Z",
+            "decision": "rejected",
+            "notes": "Rejected from test.",
+        },
+    )
+
+    assert rejection_response.status_code == 200
+    rejected_record = client.get(f"/incidents/{rejected_id}").json()
+    assert rejected_record["metadata"]["status"] == "blocked"
+    assert "Human rejected the operations remediation proposal." in rejected_record["markdown"]
+
+
+def test_resolve_approval_marks_incident_resolved_and_closed(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+
+    response = client.post(
+        f"/incidents/{incident_id}/approvals",
+        json={
+            "requested_at": "2026-07-13T12:20:00Z",
+            "requested_by": "incident_commander",
+            "action": "resolve-incident",
+            "approver": "human_operator",
+            "decision_at": "2026-07-13T12:21:00Z",
+            "decision": "approved",
+            "notes": "Stable after monitoring.",
+        },
+    )
+
+    assert response.status_code == 200
+    resolved_record = client.get(f"/incidents/{incident_id}").json()
+    assert resolved_record["metadata"]["status"] == "resolved"
+    assert resolved_record["metadata"]["closed_at"] == "2026-07-13T12:21:00Z"
+    assert "Human approved resolving the incident." in resolved_record["markdown"]
+    assert client.get("/incidents?status=active").json()["incidents"] == []
+    assert [item["id"] for item in client.get("/incidents?status=closed").json()["incidents"]] == [
+        incident_id
+    ]
+
+
 def test_concurrent_timeline_appends_do_not_drop_updates(tmp_path: Path) -> None:
     store = MarkdownRecordStore(records_dir=tmp_path / "incidents")
     incident = store.create(create_payload_model())
@@ -226,7 +338,7 @@ def test_concurrent_timeline_appends_do_not_drop_updates(tmp_path: Path) -> None
             incident.id,
             TimelineAppendRequest(
                 timestamp=f"2026-07-13T12:{index:02d}:00Z",
-                role="investigation_lead",
+                role="operations_lead",
                 status="triaging",
                 text=f"Concurrent update {index}",
             ),
@@ -276,6 +388,24 @@ def test_seeded_mock_records_are_available_from_record_service(tmp_path: Path) -
     report_response = client.get(f"/reports/{record['metadata']['post_incident_report']}")
     assert report_response.status_code == 200
     assert "Cart Redis Unavailable" in report_response.text
+
+
+def test_local_storage_paths_live_under_data_incident_state() -> None:
+    config = load_orchestrator_config(Path("agents/config/local.yaml"))
+    paths = configured_storage_paths(config)
+
+    assert paths["incident_records_path"].as_posix().endswith(
+        "/.data/.incident-state/incidents"
+    )
+    assert paths["postmortem_reports_path"].as_posix().endswith(
+        "/.data/.incident-state/reports"
+    )
+    assert paths["generated_runbooks_path"].as_posix().endswith(
+        "/.data/.incident-state/runbooks"
+    )
+    assert paths["generated_scripts_path"].as_posix().endswith(
+        "/.data/.incident-state/scripts"
+    )
 
 
 def create_payload_model():

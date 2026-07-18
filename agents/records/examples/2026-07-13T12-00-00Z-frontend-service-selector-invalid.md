@@ -15,7 +15,7 @@ ownership:
   namespace: otel-demo
 roles:
   commander: incident_commander
-  investigation: investigation_lead
+  investigation: operations_lead
   operations: operations_lead
   communications: communications_lead
   scribe: scribe
@@ -54,12 +54,13 @@ traffic is healthy.
 ## Timeline
 
 - 2026-07-13T12:00:05Z | incident_commander | detected | Incident record created from `FrontendProxyNoEndpoints`.
-- 2026-07-13T12:01:00Z | investigation_lead | triaging | Confirmed `frontend-proxy` had zero endpoints in namespace `otel-demo`.
-- 2026-07-13T12:02:30Z | investigation_lead | triaging | Compared Service selector with frontend deployment labels and identified selector drift.
-- 2026-07-13T12:03:00Z | incident_commander | mitigating | Requested human approval for `recover-frontend-service-selector-invalid`.
+- 2026-07-13T12:00:30Z | human_operator | triggered | Approved the alert as a real incident and triggered the response workflow.
+- 2026-07-13T12:01:00Z | operations_lead | triaging | Confirmed `frontend-proxy` had zero endpoints in namespace `otel-demo`.
+- 2026-07-13T12:02:30Z | operations_lead | triaging | Compared Service selector with frontend deployment labels and identified selector drift.
+- 2026-07-13T12:03:00Z | incident_commander | awaiting_approval | Requested human approval for `frontend-selector-remediation-plan`.
 - 2026-07-13T12:04:00Z | human_operator | mitigating | Approved the recovery action for the demo environment.
-- 2026-07-13T12:05:00Z | operations_lead | mitigating | Ran the approved recovery command and restored the Service selector.
-- 2026-07-13T12:07:00Z | investigation_lead | monitoring | Verified endpoints were present and Grafana showed frontend request recovery.
+- 2026-07-13T12:05:00Z | operations_lead | mitigating | Applied the approved remediation and restored the Service selector.
+- 2026-07-13T12:07:00Z | operations_lead | monitoring | Verified endpoints were present and Grafana showed frontend request recovery.
 - 2026-07-13T12:12:00Z | communications_lead | resolved | Posted internal update that the demo frontend had recovered.
 - 2026-07-13T12:18:00Z | incident_commander | closed | Closed the incident after sustained healthy checks and linked the post-incident report.
 
@@ -67,32 +68,32 @@ traffic is healthy.
 
 | Time | Role | Decision | Rationale | Outcome |
 | --- | --- | --- | --- | --- |
-| 2026-07-13T12:03:00Z | incident_commander | Request approval for `recover-frontend-service-selector-invalid` | Investigation showed selector drift and the configured execution policy marks the write action as protected. | Approval requested |
+| 2026-07-13T12:03:00Z | incident_commander | Request approval for `frontend-selector-remediation-plan` | Investigation showed selector drift and the proposed remediation requires approval. | Approval requested |
 | 2026-07-13T12:18:00Z | incident_commander | Close the incident | Endpoints and frontend checks stayed healthy during monitoring. | Closed |
 
 ## Actions
 
 | Time | Role | Action | Command | Result |
 | --- | --- | --- | --- | --- |
-| 2026-07-13T12:01:00Z | investigation_lead | Check endpoints | `kubectl get endpoints frontend-proxy -n otel-demo` | No endpoint addresses |
-| 2026-07-13T12:02:00Z | investigation_lead | Inspect Service selector | `kubectl get service frontend-proxy -n otel-demo -o yaml` | Selector did not match frontend pods |
-| 2026-07-13T12:05:00Z | operations_lead | Recover Service selector | `chaos/recover-incidents.sh recover frontend-service-selector-invalid` | Exit 0 |
-| 2026-07-13T12:07:00Z | investigation_lead | Verify endpoints | `kubectl get endpoints frontend-proxy -n otel-demo` | Endpoint addresses present |
+| 2026-07-13T12:01:00Z | operations_lead | Check endpoints | `kubectl get endpoints frontend-proxy -n otel-demo` | No endpoint addresses |
+| 2026-07-13T12:02:00Z | operations_lead | Inspect Service selector | `kubectl get service frontend-proxy -n otel-demo -o yaml` | Selector did not match frontend pods |
+| 2026-07-13T12:05:00Z | operations_lead | Recover Service selector |  | Proposed remediation completed |
+| 2026-07-13T12:07:00Z | operations_lead | Verify endpoints | `kubectl get endpoints frontend-proxy -n otel-demo` | Endpoint addresses present |
 
 ## Approvals
 
 | Requested At | Requested By | Action | Approver | Decision At | Decision | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2026-07-13T12:03:00Z | incident_commander | recover-frontend-service-selector-invalid | human_operator | 2026-07-13T12:04:00Z | approved | Approved for local demo recovery. |
+| 2026-07-13T12:03:00Z | incident_commander | frontend-selector-remediation-plan | human_operator | 2026-07-13T12:04:00Z | approved | Approved for local demo remediation. |
 
 ## Evidence
 
 | Time | Role | Type | Reference | Summary |
 | --- | --- | --- | --- | --- |
-| 2026-07-13T12:01:00Z | investigation_lead | kubernetes | `kubectl get endpoints frontend-proxy -n otel-demo` | `subsets` was empty. |
-| 2026-07-13T12:02:30Z | investigation_lead | kubernetes | `kubectl get service frontend-proxy -n otel-demo -o yaml` | Selector did not match frontend deployment labels. |
-| 2026-07-13T12:07:00Z | investigation_lead | kubernetes | `kubectl get endpoints frontend-proxy -n otel-demo` | Endpoint addresses were restored. |
-| 2026-07-13T12:08:00Z | investigation_lead | grafana | http://localhost:3000/d/opentelemetry-demo | Frontend request traffic returned to expected levels. |
+| 2026-07-13T12:01:00Z | operations_lead | kubernetes | `kubectl get endpoints frontend-proxy -n otel-demo` | `subsets` was empty. |
+| 2026-07-13T12:02:30Z | operations_lead | kubernetes | `kubectl get service frontend-proxy -n otel-demo -o yaml` | Selector did not match frontend deployment labels. |
+| 2026-07-13T12:07:00Z | operations_lead | kubernetes | `kubectl get endpoints frontend-proxy -n otel-demo` | Endpoint addresses were restored. |
+| 2026-07-13T12:08:00Z | operations_lead | grafana | http://localhost:3000/d/opentelemetry-demo | Frontend request traffic returned to expected levels. |
 
 ## Communications
 

@@ -81,7 +81,9 @@ Fields:
 Use the canonical lifecycle states in code and examples:
 
 - `detected`
+- `triggered`
 - `triaging`
+- `awaiting_approval`
 - `mitigating`
 - `monitoring`
 - `resolved`
@@ -104,7 +106,7 @@ Use one row per operational action:
 ```markdown
 | Time | Role | Action | Command | Result |
 | --- | --- | --- | --- | --- |
-| 2026-07-13T12:05:00Z | operations_lead | Recover service selector | `chaos/recover-incidents.sh recover frontend-service-selector-invalid` | Exit 0 |
+| 2026-07-13T12:05:00Z | operations_lead | Recover service selector |  | Proposed remediation completed |
 ```
 
 ## Approvals
@@ -114,7 +116,7 @@ Use one row per approval request:
 ```markdown
 | Requested At | Requested By | Action | Approver | Decision At | Decision | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2026-07-13T12:03:00Z | incident_commander | recover-frontend-service-selector-invalid | human_operator | 2026-07-13T12:04:00Z | approved | Demo approval. |
+| 2026-07-13T12:03:00Z | incident_commander | frontend-selector-remediation-plan | human_operator | 2026-07-13T12:04:00Z | approved | Demo remediation approval. |
 ```
 
 ## Evidence

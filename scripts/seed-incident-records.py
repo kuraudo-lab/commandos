@@ -4,9 +4,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from agents.orchestrator.config import (
+    DEFAULT_LOCAL_CONFIG,
+    configured_storage_paths,
+    load_orchestrator_config,
+)
 from agents.record_service.models import (
     ActionAppendRequest,
     ApprovalAppendRequest,
+    ApproveIncidentRequest,
     CloseIncidentRequest,
     CommunicationAppendRequest,
     CreateIncidentRequest,
@@ -19,8 +25,7 @@ from agents.record_service.models import (
 from agents.record_service.storage import MarkdownRecordStore, RecordAlreadyExistsError
 
 
-DEFAULT_RECORDS_DIR = Path(".incident-state/incidents")
-DEFAULT_REPORTS_DIR = Path(".incident-state/reports")
+DEFAULT_CONFIG = DEFAULT_LOCAL_CONFIG
 
 
 def seed(records_dir: Path, reports_dir: Path, reset: bool) -> None:
@@ -46,7 +51,7 @@ def create_active_incident(store: MarkdownRecordStore) -> None:
         ownership={"team": "demo-platform", "namespace": "otel-demo"},
         roles={
             "commander": "incident_commander",
-            "investigation": "investigation_lead",
+            "investigation": "operations_lead",
             "operations": "operations_lead",
             "communications": "communications_lead",
             "scribe": "scribe",
@@ -54,7 +59,7 @@ def create_active_incident(store: MarkdownRecordStore) -> None:
         signals=[
             Signal(
                 source="prometheus",
-                name="FrontendProxyNoEndpoints",
+                name="FrontendProxyUnreachable",
                 observed_at="2026-07-16T09:00:00Z",
                 url="http://localhost:3000/alerting/list",
             )
@@ -73,14 +78,22 @@ def create_active_incident(store: MarkdownRecordStore) -> None:
                 "name": "frontend-proxy",
             },
         ],
-        summary="The frontend proxy Service currently has no endpoints.",
-        current_status="Investigation confirmed selector drift; recovery approval is pending.",
+        summary="The frontend proxy blackbox probe is failing.",
+        current_status="Detected from a failing blackbox probe; incident response approval is pending.",
     )
     try:
         record = store.create(request)
     except RecordAlreadyExistsError:
         return
 
+    store.approve(
+        record.id,
+        ApproveIncidentRequest(
+            approved_at="2026-07-16T09:00:30Z",
+            approver="human_operator",
+            notes="Confirmed this alert should start an incident response.",
+        ),
+    )
     store.append_status_update(
         record.id,
         StatusUpdateAppendRequest(
@@ -106,8 +119,8 @@ def create_active_incident(store: MarkdownRecordStore) -> None:
             time="2026-07-16T09:03:30Z",
             role="operations_lead",
             action="Recover frontend Service selector",
-            command="chaos/recover-incidents.sh recover frontend-service-selector-invalid",
-            result="Pending approval",
+            command="",
+            result="Proposed remediation steps pending commander review.",
         ),
     )
     store.append_approval(
@@ -115,7 +128,7 @@ def create_active_incident(store: MarkdownRecordStore) -> None:
         ApprovalAppendRequest(
             requested_at="2026-07-16T09:03:00Z",
             requested_by="incident_commander",
-            action="recover-frontend-service-selector-invalid",
+            action="frontend-selector-remediation-plan",
             approver="",
             decision_at=None,
             decision="pending",
@@ -126,7 +139,7 @@ def create_active_incident(store: MarkdownRecordStore) -> None:
         record.id,
         EvidenceAppendRequest(
             time="2026-07-16T09:01:00Z",
-            role="investigation_lead",
+            role="operations_lead",
             type="kubernetes",
             reference="kubectl get endpoints frontend-proxy -n otel-demo",
             summary="No endpoint addresses were present.",
@@ -152,7 +165,7 @@ def create_closed_incident(store: MarkdownRecordStore, reports_dir: Path) -> Non
         ownership={"team": "demo-platform", "namespace": "otel-demo"},
         roles={
             "commander": "incident_commander",
-            "investigation": "investigation_lead",
+            "investigation": "operations_lead",
             "operations": "operations_lead",
             "communications": "communications_lead",
             "scribe": "scribe",
@@ -193,7 +206,7 @@ def create_closed_incident(store: MarkdownRecordStore, reports_dir: Path) -> Non
         record.id,
         EvidenceAppendRequest(
             time="2026-07-15T15:32:00Z",
-            role="investigation_lead",
+            role="operations_lead",
             type="grafana",
             reference="http://localhost:3000/d/opentelemetry-demo",
             summary="Cart error rate returned to baseline.",
@@ -220,16 +233,20 @@ def create_closed_incident(store: MarkdownRecordStore, reports_dir: Path) -> Non
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Seed local incident records")
-    parser.add_argument("--records-dir", type=Path, default=DEFAULT_RECORDS_DIR)
-    parser.add_argument("--reports-dir", type=Path, default=DEFAULT_REPORTS_DIR)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--records-dir", type=Path, default=None)
+    parser.add_argument("--reports-dir", type=Path, default=None)
     parser.add_argument("--reset", action="store_true")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    seed(args.records_dir, args.reports_dir, args.reset)
-    print(f"ok: seeded incidents in {args.records_dir}")
+    storage_paths = configured_storage_paths(load_orchestrator_config(args.config))
+    records_dir = args.records_dir or storage_paths["incident_records_path"]
+    reports_dir = args.reports_dir or storage_paths["postmortem_reports_path"]
+    seed(records_dir, reports_dir, args.reset)
+    print(f"ok: seeded incidents in {records_dir}")
     return 0
 
 

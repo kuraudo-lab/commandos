@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Query, Response, status
 from agents.record_service.models import (
     ActionAppendRequest,
     ApprovalAppendRequest,
+    ApproveIncidentRequest,
     AppendResponse,
     CloseIncidentRequest,
     CommunicationAppendRequest,
@@ -22,16 +23,24 @@ from agents.record_service.models import (
     UpdateIncidentRequest,
 )
 from agents.record_service.storage import (
+    InvalidIncidentTransitionError,
     InvalidRecordIdError,
     MarkdownRecordStore,
     RecordAlreadyExistsError,
     RecordNotFoundError,
 )
+from agents.orchestrator.config import (
+    DEFAULT_LOCAL_CONFIG,
+    configured_storage_paths,
+    load_orchestrator_config,
+)
 
 
 def default_store() -> MarkdownRecordStore:
-    records_dir = Path(os.environ.get("INCIDENT_RECORDS_PATH", ".incident-state/incidents"))
-    reports_dir = Path(os.environ.get("POSTMORTEM_REPORTS_PATH", ".incident-state/reports"))
+    config_path = Path(os.environ.get("AGENT_CONFIG_PATH", str(DEFAULT_LOCAL_CONFIG)))
+    storage_paths = configured_storage_paths(load_orchestrator_config(config_path))
+    records_dir = storage_paths["incident_records_path"]
+    reports_dir = storage_paths["postmortem_reports_path"]
     return MarkdownRecordStore(records_dir=records_dir, reports_dir=reports_dir)
 
 
@@ -82,6 +91,17 @@ def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
             return record_store.close(incident_id, request)
         except (InvalidRecordIdError, RecordNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post("/incidents/{incident_id}/approve", response_model=IncidentRecord)
+    def approve_incident(
+        incident_id: str, request: ApproveIncidentRequest
+    ) -> IncidentRecord:
+        try:
+            return record_store.approve(incident_id, request)
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InvalidIncidentTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/incidents/{incident_id}/timeline", response_model=AppendResponse)
     def append_timeline(incident_id: str, request: TimelineAppendRequest) -> AppendResponse:

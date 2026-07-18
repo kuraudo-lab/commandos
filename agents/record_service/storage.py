@@ -11,6 +11,7 @@ import yaml
 from agents.record_service.models import (
     ActionAppendRequest,
     ApprovalAppendRequest,
+    ApproveIncidentRequest,
     CloseIncidentRequest,
     CommunicationAppendRequest,
     CreateIncidentRequest,
@@ -36,6 +37,9 @@ REQUIRED_SECTIONS = [
     "Post-Incident Report",
 ]
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+OPERATIONS_REMEDIATION_APPROVAL_ACTION = "operations-remediation-plan"
+RESOLVE_INCIDENT_APPROVAL_ACTION = "resolve-incident"
+CLOSED_STATUSES = {"closed", "resolved"}
 
 
 class RecordNotFoundError(Exception):
@@ -47,6 +51,10 @@ class RecordAlreadyExistsError(Exception):
 
 
 class InvalidRecordIdError(Exception):
+    pass
+
+
+class InvalidIncidentTransitionError(Exception):
     pass
 
 
@@ -127,9 +135,9 @@ class MarkdownRecordStore:
         for path in sorted(self.records_dir.glob("*.md")):
             record = self.get(path.stem)
             metadata = record.metadata
-            if status == "active" and metadata.get("status") == "closed":
+            if status == "active" and metadata.get("status") in CLOSED_STATUSES:
                 continue
-            if status == "closed" and metadata.get("status") != "closed":
+            if status == "closed" and metadata.get("status") not in CLOSED_STATUSES:
                 continue
             summaries.append(
                 IncidentSummary(
@@ -180,6 +188,46 @@ class MarkdownRecordStore:
             self._write_parts(incident_id, metadata, body)
         return self.get(incident_id)
 
+    def approve(self, incident_id: str, request: ApproveIncidentRequest) -> IncidentRecord:
+        with self._lock_for(incident_id):
+            metadata, body = self._read_parts(incident_id)
+            current_status = metadata.get("status")
+            if current_status == "triggered":
+                return self.get(incident_id)
+            if current_status != "detected":
+                raise InvalidIncidentTransitionError(
+                    f"cannot approve incident {incident_id} from status {current_status}"
+                )
+            metadata["status"] = "triggered"
+            body = replace_section_body(
+                body,
+                "Current Status",
+                "Incident response triggered by human approval.",
+            )
+            body = append_to_section(
+                body,
+                SectionAppend(
+                    "Approvals",
+                    (
+                        f"| {request.approved_at} | incident_commander | "
+                        f"start-incident-response | {request.approver} | "
+                        f"{request.approved_at} | approved | {request.notes} |"
+                    ),
+                ),
+            )
+            body = append_to_section(
+                body,
+                SectionAppend(
+                    "Timeline",
+                    (
+                        f"- {request.approved_at} | incident_commander | triggered | "
+                        "Human operator approved and triggered incident response."
+                    ),
+                ),
+            )
+            self._write_parts(incident_id, metadata, body)
+        return self.get(incident_id)
+
     def append_timeline(
         self, incident_id: str, request: TimelineAppendRequest
     ) -> IncidentRecord:
@@ -223,12 +271,90 @@ class MarkdownRecordStore:
     def append_approval(
         self, incident_id: str, request: ApprovalAppendRequest
     ) -> IncidentRecord:
-        line = (
-            f"| {request.requested_at} | {request.requested_by} | {request.action} | "
-            f"{request.approver} | {request.decision_at or ''} | "
-            f"{request.decision} | {request.notes} |"
-        )
-        return self._append(incident_id, SectionAppend("Approvals", line))
+        with self._lock_for(incident_id):
+            metadata, body = self._read_parts(incident_id)
+            body = append_to_section(
+                body,
+                SectionAppend(
+                    "Approvals",
+                    (
+                        f"| {request.requested_at} | {request.requested_by} | {request.action} | "
+                        f"{request.approver} | {request.decision_at or ''} | "
+                        f"{request.decision} | {request.notes} |"
+                    ),
+                ),
+            )
+            decision = request.decision.lower()
+            decision_time = request.decision_at or request.requested_at
+            if request.action == OPERATIONS_REMEDIATION_APPROVAL_ACTION:
+                if decision == "approved":
+                    metadata["status"] = "mitigating"
+                    message = (
+                        "Human approved the operations remediation proposal; "
+                        "incident commander assigned execution to operations_lead."
+                    )
+                    body = replace_section_body(body, "Current Status", message)
+                    body = append_to_section(
+                        body,
+                        SectionAppend(
+                            "Timeline",
+                            (
+                                f"- {decision_time} | incident_commander | mitigating | "
+                                "Assigned approved remediation to operations_lead for execution."
+                            ),
+                        ),
+                    )
+                elif decision == "rejected":
+                    metadata["status"] = "blocked"
+                    message = (
+                        "Human rejected the operations remediation proposal; "
+                        "incident commander must request an alternative."
+                    )
+                    body = replace_section_body(body, "Current Status", message)
+                    body = append_to_section(
+                        body,
+                        SectionAppend(
+                            "Timeline",
+                            (
+                                f"- {decision_time} | incident_commander | blocked | "
+                                "Human rejected the operations remediation proposal."
+                            ),
+                        ),
+                    )
+            elif request.action == RESOLVE_INCIDENT_APPROVAL_ACTION:
+                if decision == "approved":
+                    metadata["status"] = "resolved"
+                    metadata["closed_at"] = decision_time
+                    message = "Human approved resolution after the post-clear monitoring window."
+                    body = replace_section_body(body, "Current Status", message)
+                    body = append_to_section(
+                        body,
+                        SectionAppend(
+                            "Timeline",
+                            (
+                                f"- {decision_time} | incident_commander | resolved | "
+                                "Human approved resolving the incident."
+                            ),
+                        ),
+                    )
+                elif decision == "rejected":
+                    metadata["status"] = "monitoring"
+                    message = (
+                        "Human rejected incident resolution; incident commander continues monitoring."
+                    )
+                    body = replace_section_body(body, "Current Status", message)
+                    body = append_to_section(
+                        body,
+                        SectionAppend(
+                            "Timeline",
+                            (
+                                f"- {decision_time} | incident_commander | monitoring | "
+                                "Human rejected resolving the incident."
+                            ),
+                        ),
+                    )
+            self._write_parts(incident_id, metadata, body)
+        return self.get(incident_id)
 
     def append_evidence(
         self, incident_id: str, request: EvidenceAppendRequest
@@ -322,7 +448,7 @@ def render_new_record(metadata: dict, summary: str, current_status: str) -> str:
             "",
             "## Timeline",
             "",
-            f"- {metadata['created_at']} | incident_commander | detected | Incident record created.",
+            f"- {metadata['created_at']} | incident_commander | detected | Incident detected from signal and waiting for human approval.",
             "",
             "## Decisions",
             "",

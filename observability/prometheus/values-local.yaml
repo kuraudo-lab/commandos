@@ -45,6 +45,15 @@ serverFiles:
     groups:
       - name: kuraudo-lab-incident-signals
         rules:
+          - alert: FrontendProxyUnreachable
+            expr: probe_success{job="kuraudo-blackbox", target_service="frontend-proxy", target_namespace="otel-demo"} == 0
+            labels:
+              severity: warning
+              scenario: frontend-service-selector-invalid
+              incident_type_id: frontend-service-selector-invalid
+            annotations:
+              summary: "Frontend proxy is unreachable"
+              description: "Blackbox probing could not reach the frontend-proxy HTTP endpoint in namespace otel-demo."
           - alert: KuraudoOtelDemoTelemetryMissing
             expr: absent_over_time({__name__=~"http_.*|rpc_.*|kafka_.*", service_namespace="otel-demo"}[10m])
             for: 2m
@@ -81,3 +90,25 @@ serverFiles:
             annotations:
               summary: "Cart storage telemetry is missing"
               description: "The Redis/Valkey receiver has not reported metrics for 10 minutes."
+
+extraScrapeConfigs: |
+  - job_name: kuraudo-blackbox
+    metrics_path: /probe
+    params:
+      module:
+        - http_2xx
+    static_configs:
+      - targets:
+          - http://frontend-proxy.otel-demo.svc.cluster.local:8080/
+        labels:
+          target_service: frontend-proxy
+          target_namespace: otel-demo
+    relabel_configs:
+      - source_labels:
+          - __address__
+        target_label: __param_target
+      - source_labels:
+          - __param_target
+        target_label: instance
+      - target_label: __address__
+        replacement: observability-blackbox-exporter.observability.svc.cluster.local:9115

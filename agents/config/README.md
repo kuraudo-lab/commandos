@@ -53,3 +53,7 @@ Required sections:
 observability alerts. Put PromQL expressions there only when the expression is
 environment-neutral; otherwise keep the concrete rule in the observability
 deployment and reference it by alert name.
+
+For the local environment, filesystem state and generated artifacts live under
+`.data/.incident-state`. Agents and services should discover those paths from
+the `storage` section rather than hard-coding runtime directories.

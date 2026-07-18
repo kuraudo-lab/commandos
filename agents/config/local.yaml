@@ -9,10 +9,10 @@ environment:
       agents: agents
 
 storage:
-  incident_records_path: /data/incidents
-  postmortem_reports_path: /data/reports
-  generated_runbooks_path: /data/runbooks
-  generated_scripts_path: /data/scripts
+  incident_records_path: .data/.incident-state/incidents
+  postmortem_reports_path: .data/.incident-state/reports
+  generated_runbooks_path: .data/.incident-state/runbooks
+  generated_scripts_path: .data/.incident-state/scripts
   git_sync:
     enabled: false
 

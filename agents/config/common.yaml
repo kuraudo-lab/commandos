@@ -20,10 +20,10 @@ environment:
 
 storage:
   type: filesystem
-  incident_records_path: /data/incidents
-  postmortem_reports_path: /data/reports
-  generated_runbooks_path: /data/runbooks
-  generated_scripts_path: /data/scripts
+  incident_records_path: .data/.incident-state/incidents
+  postmortem_reports_path: .data/.incident-state/reports
+  generated_runbooks_path: .data/.incident-state/runbooks
+  generated_scripts_path: .data/.incident-state/scripts
   git_sync:
     enabled: false
     remote_url_env: INCIDENT_RECORDS_GIT_REMOTE
@@ -74,27 +74,19 @@ agent_roles:
       - incident_records
       - role_queue
       - approvals
-  investigation_lead:
-    display_name: Investigation Lead
+  operations_lead:
+    display_name: Operations Lead
     model: general
     system_prompt: >-
       Inspect alerts, Kubernetes resources, logs, metrics, traces, and prior
-      incident context. Summarize likely cause and confidence.
+      incident context. Propose structured remediation steps and scripts for
+      commander review. Execute only approved write commands.
     tools:
       - kubernetes_read
       - prometheus_read
       - grafana_read
       - loki_read
       - tempo_read
-      - incident_records
-  operations_lead:
-    display_name: Operations Lead
-    model: general
-    system_prompt: >-
-      Run approved diagnostics, prepare recovery actions, execute only approved
-      write commands, and record recovery evidence.
-    tools:
-      - kubernetes_read
       - approved_commands
       - incident_records
   communications_lead:
@@ -131,16 +123,9 @@ execution_policy:
       command: kubectl
       args_prefix:
         - logs
-  write_commands:
-    - id: recover-frontend-service-selector-invalid
-      command: chaos/recover-incidents.sh
-      args_prefix:
-        - recover
-        - frontend-service-selector-invalid
-      requires_approval: true
+  write_commands: []
   preapproved_write_commands: []
-  protected_write_commands:
-    - recover-frontend-service-selector-invalid
+  protected_write_commands: []
 
 incident_types:
   - id: frontend-service-selector-invalid
@@ -152,9 +137,9 @@ incident_types:
       namespace_ref: applications
     signals:
       - source: manual
-        name: FrontendProxyNoEndpoints
+        name: FrontendProxyUnreachable
       - source: prometheus
-        name: FrontendProxyNoEndpoints
+        name: FrontendProxyUnreachable
     resources:
       - namespace_ref: applications
         kind: Service
@@ -164,7 +149,7 @@ incident_types:
         name: frontend-proxy
     default_roles:
       commander: incident_commander
-      investigation: investigation_lead
+      investigation: operations_lead
       operations: operations_lead
       communications: communications_lead
       scribe: scribe

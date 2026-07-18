@@ -10,6 +10,16 @@ import {
 } from "lucide-react";
 import "./styles.css";
 
+const AUTO_REFRESH_OPTIONS = [
+  { label: "5s", value: 5_000 },
+  { label: "10s", value: 10_000 },
+  { label: "15s", value: 15_000 },
+  { label: "30s", value: 30_000 },
+  { label: "60s", value: 60_000 },
+  { label: "5min", value: 300_000 },
+  { label: "Never", value: 0 },
+];
+
 type IncidentSummary = {
   id: string;
   title: string;
@@ -80,6 +90,7 @@ function App() {
   const [report, setReport] = useState("");
   const [error, setError] = useState("");
   const [isManualOpen, setManualOpen] = useState(false);
+  const [autoRefreshMs, setAutoRefreshMs] = useState(30_000);
 
   async function loadList(nextFilter = filter) {
     setError("");
@@ -117,6 +128,14 @@ function App() {
     await loadRecord();
   }
 
+  useEffect(() => {
+    if (autoRefreshMs === 0) return;
+    const timer = window.setInterval(() => {
+      refreshAll().catch((err: Error) => setError(err.message));
+    }, autoRefreshMs);
+    return () => window.clearInterval(timer);
+  }, [autoRefreshMs, filter, selectedId]);
+
   const parsed = useMemo(() => parseRecord(record?.markdown ?? ""), [record]);
   const metadata = record?.metadata ?? {};
   const pendingApprovals = latestPendingApprovals(parsed.approvals);
@@ -135,9 +154,26 @@ function App() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => refreshAll().catch((err) => setError(err.message))}>
-              <RefreshCw className="h-4 w-4" /> Refresh
-            </Button>
+            <div className="inline-flex overflow-hidden rounded-md border border-zinc-300 bg-white">
+              <button
+                className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
+                onClick={() => refreshAll().catch((err) => setError(err.message))}
+              >
+                <RefreshCw className="h-4 w-4" /> Refresh
+              </button>
+              <select
+                className="border-l border-zinc-300 bg-white px-2 py-2 text-sm text-zinc-700 outline-none hover:bg-zinc-50"
+                value={autoRefreshMs}
+                onChange={(event) => setAutoRefreshMs(Number(event.target.value))}
+                aria-label="Auto refresh interval"
+              >
+                {AUTO_REFRESH_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             <Button onClick={() => setManualOpen(true)}>
               <CircleDot className="h-4 w-4" /> New manual incident
             </Button>
@@ -220,14 +256,13 @@ function App() {
                   decision,
                   notes: decision === "approved" ? "Approved from local UI." : "Rejected from local UI.",
                 });
-                await api.post(`/incidents/${record.id}/status-updates`, {
-                  timestamp: now(),
-                  role: "incident_commander",
-                  status: decision === "approved" ? "mitigating" : "blocked",
-                  message:
-                    decision === "approved"
-                      ? "Recovery action approved by human operator."
-                      : "Recovery action rejected by human operator.",
+                await refreshAll();
+              }}
+              onApproveIncident={async () => {
+                await api.post(`/incidents/${record.id}/approve`, {
+                  approved_at: now(),
+                  approver: "human_operator",
+                  notes: "Approved incident response from local UI.",
                 });
                 await refreshAll();
               }}
@@ -283,6 +318,7 @@ function IncidentDetail({
   report,
   onReport,
   onApproval,
+  onApproveIncident,
   onClose,
   onReopen,
 }: {
@@ -292,6 +328,7 @@ function IncidentDetail({
   report: string;
   onReport: () => Promise<void>;
   onApproval: (decision: "approved" | "rejected") => Promise<void>;
+  onApproveIncident: () => Promise<void>;
   onClose: () => Promise<void>;
   onReopen: () => Promise<void>;
 }) {
@@ -312,7 +349,7 @@ function IncidentDetail({
             </p>
           </div>
           <div className="flex gap-2">
-            {metadata.status === "closed" ? (
+            {metadata.status === "closed" || metadata.status === "resolved" ? (
               <Button variant="outline" onClick={onReopen}>Reopen</Button>
             ) : (
               <Button variant="outline" onClick={onClose}>Close</Button>
@@ -328,6 +365,24 @@ function IncidentDetail({
           <InfoTile label="Closed" value={metadata.closed_at ? formatTime(metadata.closed_at) : "Open"} />
         </div>
       </Panel>
+
+      {metadata.status === "detected" && (
+        <Panel className="border-sky-300 bg-sky-50">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 font-semibold text-sky-950">
+                <ShieldAlert className="h-4 w-4" /> Incident approval required
+              </div>
+              <p className="mt-1 text-sm text-sky-800">
+                A configured alert matched this incident type. Approve it to trigger the incident response workflow.
+              </p>
+            </div>
+            <Button className="bg-sky-700 hover:bg-sky-800" onClick={onApproveIncident}>
+              <Check className="h-4 w-4" /> Approve incident
+            </Button>
+          </div>
+        </Panel>
+      )}
 
       {pendingApprovals.length > 0 && (
         <Panel className="border-amber-300 bg-amber-50">
@@ -448,7 +503,7 @@ function ManualIncidentModal({
                 ownership: { team: "demo-platform", namespace: "otel-demo" },
                 roles: {
                   commander: "incident_commander",
-                  investigation: "investigation_lead",
+                  investigation: "operations_lead",
                   operations: "operations_lead",
                   communications: "communications_lead",
                   scribe: "scribe",
@@ -566,7 +621,9 @@ function InfoTile({ label, value }: { label: string; value: string }) {
 function StatusBadge({ status }: { status: string }) {
   const palette: Record<string, string> = {
     detected: "bg-sky-100 text-sky-800",
+    triggered: "bg-cyan-100 text-cyan-800",
     triaging: "bg-indigo-100 text-indigo-800",
+    awaiting_approval: "bg-amber-100 text-amber-900",
     mitigating: "bg-amber-100 text-amber-900",
     monitoring: "bg-violet-100 text-violet-800",
     resolved: "bg-emerald-100 text-emerald-800",

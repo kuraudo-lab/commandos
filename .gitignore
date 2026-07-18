@@ -1,5 +1,8 @@
+.data/
 .incident-state/
 .venv/
+.env.local
+agents/.env
 __pycache__/
 node_modules/
 dist/

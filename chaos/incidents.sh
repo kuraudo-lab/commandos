@@ -3,7 +3,7 @@ set -euo pipefail
 
 APP_NAMESPACE="${APP_NAMESPACE:-otel-demo}"
 OBS_NAMESPACE="${OBS_NAMESPACE:-observability}"
-STATE_DIR="${STATE_DIR:-.incident-state}"
+STATE_DIR="${STATE_DIR:-.data/.incident-state}"
 PG_DEPLOYMENT="${PG_DEPLOYMENT:-postgresql}"
 PG_DATABASE="${PG_DATABASE:-otel}"
 PG_USER="${PG_USER:-root}"
@@ -26,7 +26,7 @@ Usage:
 Environment:
   APP_NAMESPACE       Application namespace. Default: otel-demo
   OBS_NAMESPACE       Observability namespace. Default: observability
-  STATE_DIR           Local backup directory. Default: .incident-state
+  STATE_DIR           Local backup directory. Default: .data/.incident-state
   PG_TABLE            PostgreSQL table for table incidents, as schema.table.
                       Default: reviews.productreviews when available
   VALKEY_KEY_PATTERN  Valkey keys to delete. Default: *

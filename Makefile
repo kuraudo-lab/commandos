@@ -1,5 +1,7 @@
 ENV ?= local
 
+-include .env.local
+
 ifneq (,$(filter local,$(MAKECMDGOALS)))
 ENV := local
 endif
@@ -17,6 +19,9 @@ MINIKUBE_EXTRA_ARGS ?=
 MINIKUBE_HTTP_PROXY ?=
 MINIKUBE_HTTPS_PROXY ?= $(MINIKUBE_HTTP_PROXY)
 MINIKUBE_NO_PROXY ?= localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,.svc,.cluster.local
+HOST_HTTP_PROXY ?=
+HOST_HTTPS_PROXY ?= $(HOST_HTTP_PROXY)
+HOST_NO_PROXY ?= localhost,127.0.0.1,::1
 
 APP_NAMESPACE ?= otel-demo
 OBS_NAMESPACE ?= observability
@@ -41,6 +46,10 @@ PROMETHEUS_RELEASE ?= observability-prometheus
 PROMETHEUS_CHART ?= prometheus-community/prometheus
 PROMETHEUS_CHART_VERSION ?= 29.17.0
 PROMETHEUS_VALUES ?= observability/prometheus/values-local.yaml
+BLACKBOX_RELEASE ?= observability-blackbox-exporter
+BLACKBOX_CHART ?= prometheus-community/prometheus-blackbox-exporter
+BLACKBOX_CHART_VERSION ?= 11.15.1
+BLACKBOX_VALUES ?= observability/blackbox-exporter/values-local.yaml
 OBS_COLLECTOR_RELEASE ?= observability-otel-collector
 OBS_COLLECTOR_CHART ?= open-telemetry/opentelemetry-collector
 OBS_COLLECTOR_CHART_VERSION ?= 0.165.0
@@ -55,12 +64,13 @@ MINIKUBE_HTTP_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env HTTP_PROXY=
 MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PROXY=$(MINIKUBE_HTTPS_PROXY) --docker-env https_proxy=$(MINIKUBE_HTTPS_PROXY),)
 MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
 MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
+HOST_PROXY_ENV := $(if $(HOST_HTTP_PROXY),HTTP_PROXY=$(HOST_HTTP_PROXY) http_proxy=$(HOST_HTTP_PROXY) HTTPS_PROXY=$(HOST_HTTPS_PROXY) https_proxy=$(HOST_HTTPS_PROXY) NO_PROXY=$(HOST_NO_PROXY) no_proxy=$(HOST_NO_PROXY),)
 
-.PHONY: help local cloud up down status verify ports serve test validate tools seed \
+.PHONY: help local cloud up down destroy status verify ports serve agents test validate tools seed \
 	_check-local-tools _check-driver-tools _check-helm-tools _helm-repos \
-	_up-local _down-local _status-local _verify-local _ports-local _serve-local \
-	_tools-local _seed-local _up-cloud _down-cloud _status-cloud _verify-cloud \
-	_apps-up _apps-status _apps-smoke _apps-down _observability-up \
+	_up-local _down-local _destroy-local _status-local _verify-local _ports-local _serve-local \
+	_tools-local _seed-local _agents-local _up-cloud _down-cloud _destroy-cloud _status-cloud _verify-cloud _agents-cloud \
+	_apps-up _apps-status _apps-smoke _apps-down _delete-service-if-namespace-exists _observability-up \
 	_observability-status _observability-smoke _observability-down
 
 help:
@@ -68,11 +78,13 @@ help:
 	@echo ""
 	@echo "Usage:"
 	@echo "  make up local      Build the full local demo environment"
-	@echo "  make down local    Delete the full local demo environment"
+	@echo "  make down local    Stop the local minikube cluster"
+	@echo "  make destroy local Delete the full local demo environment"
 	@echo "  make status local  Show local cluster and release status"
 	@echo "  make verify local  Run local smoke checks and config validation"
 	@echo "  make ports local   Forward demo app and Grafana"
 	@echo "  make serve local   Run local record API and React UI"
+	@echo "  make agents local  Run the local incident orchestrator agent loop"
 	@echo "  make test          Run unit tests"
 	@echo "  make validate      Run config, record-format, Python, and UI build checks"
 	@echo ""
@@ -90,6 +102,9 @@ up:
 down:
 	$(MAKE) _down-$(ENV)
 
+destroy:
+	$(MAKE) _destroy-$(ENV)
+
 status:
 	$(MAKE) _status-$(ENV)
 
@@ -101,6 +116,9 @@ ports:
 
 serve:
 	$(MAKE) _serve-$(ENV)
+
+agents:
+	$(MAKE) _agents-$(ENV)
 
 tools:
 	$(MAKE) _tools-$(ENV)
@@ -129,12 +147,20 @@ _up-local: _tools-local _helm-repos
 
 _down-local:
 	@if command -v minikube >/dev/null; then \
+		echo "Stopping minikube profile '$(MINIKUBE_PROFILE)'"; \
+		minikube stop --profile=$(MINIKUBE_PROFILE); \
+	else \
+		echo "minikube is not installed; skipping cluster stop"; \
+	fi
+
+_destroy-local:
+	@if command -v minikube >/dev/null; then \
 		echo "Deleting minikube profile '$(MINIKUBE_PROFILE)'"; \
 		minikube delete --profile=$(MINIKUBE_PROFILE); \
 	else \
 		echo "minikube is not installed; skipping cluster delete"; \
 	fi
-	rm -rf .incident-state
+	rm -rf .data
 
 _status-local: _check-helm-tools
 	minikube status --profile=$(MINIKUBE_PROFILE)
@@ -154,7 +180,6 @@ _ports-local: _check-local-tools
 	APP_NAMESPACE=$(APP_NAMESPACE) OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/port-forward-local.sh
 
 _serve-local:
-	PYTHONPATH=. uv run python scripts/seed-incident-records.py --reset
 	@echo "Starting record API on http://127.0.0.1:8090"
 	@echo "Starting web UI on http://127.0.0.1:8091"
 	@set -e; \
@@ -171,7 +196,10 @@ _tools-local:
 	./scripts/install-helm.sh
 
 _seed-local:
-	PYTHONPATH=. uv run python scripts/seed-incident-records.py --reset
+	PYTHONPATH=. uv run python scripts/seed-incident-records.py --config agents/config/local.yaml --reset
+
+_agents-local: _check-local-tools
+	PYTHONPATH=. uv run python -m agents.orchestrator agent --config agents/config/local.yaml --prometheus-url $${PROMETHEUS_URL:-http://127.0.0.1:9090} --record-service-url http://127.0.0.1:8090
 
 _start-minikube: _check-local-tools _check-driver-tools
 	@echo "Starting minikube profile '$(MINIKUBE_PROFILE)' with driver '$(MINIKUBE_DRIVER)'"
@@ -204,12 +232,13 @@ _check-helm-tools: _check-local-tools
 	@command -v helm >/dev/null || { echo "helm is required. Run: make tools local"; exit 1; }
 
 _helm-repos: _check-helm-tools
-	helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts || true
-	helm repo add grafana https://grafana.github.io/helm-charts || true
-	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts || true
-	helm repo update open-telemetry grafana prometheus-community
+	$(HOST_PROXY_ENV) helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry-helm-charts || true
+	$(HOST_PROXY_ENV) helm repo add grafana https://grafana.github.io/helm-charts || true
+	$(HOST_PROXY_ENV) helm repo add prometheus-community https://prometheus-community.github.io/helm-charts || true
+	$(HOST_PROXY_ENV) helm repo update open-telemetry grafana prometheus-community
 
 _apps-up:
+	$(MAKE) _delete-service-if-namespace-exists NAMESPACE=$(APP_NAMESPACE) SERVICE=frontend-proxy
 	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
 		--version $(OTEL_DEMO_CHART_VERSION) \
 		--namespace $(APP_NAMESPACE) \
@@ -229,6 +258,14 @@ _apps-smoke:
 _apps-down:
 	helm uninstall $(OTEL_DEMO_RELEASE) --namespace $(APP_NAMESPACE) --ignore-not-found
 
+_delete-service-if-namespace-exists:
+	@if kubectl get namespace "$(NAMESPACE)" >/dev/null 2>&1; then \
+		echo "Deleting service/$(SERVICE) in namespace $(NAMESPACE) to clear stale field ownership"; \
+		kubectl delete service "$(SERVICE)" --namespace "$(NAMESPACE)" --ignore-not-found; \
+	else \
+		echo "Namespace $(NAMESPACE) does not exist; skipping service/$(SERVICE) cleanup"; \
+	fi
+
 _observability-up: _helm-repos
 	kubectl create namespace $(OBS_NAMESPACE) --dry-run=client -o yaml | kubectl apply -f -
 	helm upgrade --install $(LOKI_RELEASE) $(LOKI_CHART) \
@@ -243,12 +280,19 @@ _observability-up: _helm-repos
 		--values $(TEMPO_VALUES) \
 		--wait \
 		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	helm upgrade --install $(BLACKBOX_RELEASE) $(BLACKBOX_CHART) \
+		--version $(BLACKBOX_CHART_VERSION) \
+		--namespace $(OBS_NAMESPACE) \
+		--values $(BLACKBOX_VALUES) \
+		--wait \
+		--timeout $(OBS_HELM_WAIT_TIMEOUT)
 	helm upgrade --install $(PROMETHEUS_RELEASE) $(PROMETHEUS_CHART) \
 		--version $(PROMETHEUS_CHART_VERSION) \
 		--namespace $(OBS_NAMESPACE) \
 		--values $(PROMETHEUS_VALUES) \
 		--wait \
 		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	$(MAKE) _delete-service-if-namespace-exists NAMESPACE=$(OBS_NAMESPACE) SERVICE=observability-otel-collector
 	helm upgrade --install $(OBS_COLLECTOR_RELEASE) $(OBS_COLLECTOR_CHART) \
 		--version $(OBS_COLLECTOR_CHART_VERSION) \
 		--namespace $(OBS_NAMESPACE) \
@@ -275,9 +319,10 @@ _observability-down:
 	helm uninstall $(GRAFANA_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(OBS_COLLECTOR_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(PROMETHEUS_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+	helm uninstall $(BLACKBOX_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(TEMPO_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(LOKI_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 
-_up-cloud _down-cloud _status-cloud _verify-cloud:
+_up-cloud _down-cloud _destroy-cloud _status-cloud _verify-cloud _agents-cloud:
 	@echo "ENV=cloud is not implemented yet. See specs/stories/007-support-ali-cloud.md."
 	@exit 2
