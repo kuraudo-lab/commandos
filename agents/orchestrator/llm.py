@@ -19,6 +19,10 @@ class LlmInvestigationError(Exception):
     pass
 
 
+class LlmCommunicationError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class IncidentClassification:
     active: bool
@@ -49,6 +53,15 @@ class InvestigationProposal:
     evidence: list[str]
 
 
+@dataclass(frozen=True)
+class PublicStatusUpdate:
+    status: str
+    impact: str
+    message: str
+    components: list[str]
+    confidence: str
+
+
 class IncidentClassifier(Protocol):
     def classify(self, prompt_payload: dict[str, Any]) -> IncidentClassification:
         """Classify whether the observations represent an active incident."""
@@ -57,6 +70,11 @@ class IncidentClassifier(Protocol):
 class InvestigationAdvisor(Protocol):
     def propose(self, prompt_payload: dict[str, Any]) -> InvestigationProposal:
         """Propose an operations fix plan for commander review."""
+
+
+class CommunicationsAdvisor(Protocol):
+    def draft_public_update(self, prompt_payload: dict[str, Any]) -> PublicStatusUpdate:
+        """Draft a public-safe incident status update."""
 
 
 @dataclass(frozen=True)
@@ -245,6 +263,98 @@ class OpenAiInvestigationAdvisor:
         return proposal
 
 
+@dataclass(frozen=True)
+class OpenAiCommunicationsAdvisor:
+    base_url: str | None
+    api_key: str
+    model: str
+    timeout_seconds: float = 60.0
+
+    @classmethod
+    def from_env(cls, env_file: Path | None = None) -> "OpenAiCommunicationsAdvisor":
+        if env_file is not None:
+            load_env_file(env_file)
+        api_key = os.environ.get("OPENAI_API_KEY")
+        model = os.environ.get("OPENAI_MODEL")
+        if not api_key:
+            raise LlmCommunicationError("OPENAI_API_KEY is required")
+        if not model:
+            raise LlmCommunicationError("OPENAI_MODEL is required")
+        return cls(
+            base_url=os.environ.get("OPENAI_BASE_URL"),
+            api_key=api_key,
+            model=model,
+        )
+
+    def draft_public_update(self, prompt_payload: dict[str, Any]) -> PublicStatusUpdate:
+        try:
+            from openai import OpenAI
+        except ImportError as exc:
+            raise LlmCommunicationError(
+                "the openai package is required for LLM communications"
+            ) from exc
+
+        LOGGER.info(
+            "llm.communication.start model=%s base_url=%s incident_id=%s stage=%s",
+            self.model,
+            self.base_url or "default",
+            prompt_payload.get("incident", {}).get("id", "<unknown>"),
+            prompt_payload.get("public_update_stage", "<unknown>"),
+        )
+        if os.environ.get("ORCHESTRATOR_LOG_LLM_PAYLOAD") == "1":
+            LOGGER.debug(
+                "llm.communication.prompt payload=%s",
+                json.dumps(prompt_payload, sort_keys=True),
+            )
+
+        client = OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout_seconds,
+        )
+        try:
+            response = client.chat.completions.create(
+                model=self.model,
+                messages=[
+                    {
+                        "role": "system",
+                        "content": COMMUNICATIONS_SYSTEM_PROMPT,
+                    },
+                    {
+                        "role": "user",
+                        "content": json.dumps(prompt_payload, sort_keys=True),
+                    },
+                ],
+                temperature=0,
+                response_format={"type": "json_object"},
+            )
+        except Exception:
+            LOGGER.exception("llm.communication.error model=%s", self.model)
+            raise
+
+        choice = response.choices[0]
+        LOGGER.info(
+            "llm.communication.response model=%s finish_reason=%s usage=%s",
+            self.model,
+            getattr(choice, "finish_reason", None),
+            format_usage(getattr(response, "usage", None)),
+        )
+        content = choice.message.content
+        if not content:
+            raise LlmCommunicationError("LLM returned an empty communication update")
+        if os.environ.get("ORCHESTRATOR_LOG_LLM_RESPONSE") == "1":
+            LOGGER.debug("llm.communication.raw_response content=%s", content)
+
+        update = parse_public_status_update(content)
+        LOGGER.info(
+            "llm.communication.parsed status=%s confidence=%s components=%s",
+            update.status,
+            update.confidence,
+            ",".join(update.components) or "<none>",
+        )
+        return update
+
+
 DETECTION_SYSTEM_PROMPT = """You classify Kubernetes incident observations.
 Return only a JSON object with keys:
 active: boolean
@@ -275,6 +385,20 @@ scripts: array of script objects with keys name, description, content, and comma
 evidence: array of short evidence statements
 
 The prompt does not expose local incident injection or test fixture tooling. Do not mention or rely on local test fixtures. If you include scripts, make them remediation drafts for commander review, not executed results. Do not approve or claim you executed anything.
+"""
+
+
+COMMUNICATIONS_SYSTEM_PROMPT = """You are the Communications Lead for an incident response system.
+Draft public-safe status page updates for general users, not SREs.
+
+Return only a JSON object with keys:
+status: one of investigating, identified, monitoring, resolved
+impact: short public impact summary
+message: concise customer-facing update
+components: array of public component names
+confidence: one of low, medium, high
+
+Use only supplied incident facts. Do not expose Kubernetes object names, internal commands, scripts, alert names, approval details, LLM reasoning, or unverified root cause. Do not claim full recovery unless the incident facts say the alert cleared or the incident resolved.
 """
 
 
@@ -340,6 +464,29 @@ def parse_investigation_proposal(content: str) -> InvestigationProposal:
         steps=[str(item) for item in raw_steps],
         scripts=[parse_script_proposal(item) for item in raw_scripts],
         evidence=[str(item) for item in raw_evidence],
+    )
+
+
+def parse_public_status_update(content: str) -> PublicStatusUpdate:
+    try:
+        payload = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise LlmCommunicationError("LLM returned invalid JSON") from exc
+    if not isinstance(payload, dict):
+        raise LlmCommunicationError("LLM communication update must be a JSON object")
+
+    raw_components = payload.get("components", [])
+    if not isinstance(raw_components, list):
+        raise LlmCommunicationError("LLM communication components must be an array")
+    status = str(payload.get("status", "investigating")).strip().lower()
+    if status not in {"investigating", "identified", "monitoring", "resolved"}:
+        status = "investigating"
+    return PublicStatusUpdate(
+        status=status,
+        impact=str(payload.get("impact", "")),
+        message=str(payload.get("message", "")),
+        components=[str(item) for item in raw_components],
+        confidence=str(payload.get("confidence", "low")),
     )
 
 

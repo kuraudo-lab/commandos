@@ -18,7 +18,6 @@ roles:
   investigation: operations_lead
   operations: operations_lead
   communications: communications_lead
-  scribe: scribe
 signals:
   - source: prometheus
     name: FrontendProxyNoEndpoints
@@ -61,7 +60,7 @@ traffic is healthy.
 - 2026-07-13T12:04:00Z | human_operator | mitigating | Approved the recovery action for the demo environment.
 - 2026-07-13T12:05:00Z | operations_lead | mitigating | Applied the approved remediation and restored the Service selector.
 - 2026-07-13T12:07:00Z | operations_lead | monitoring | Verified endpoints were present and Grafana showed frontend request recovery.
-- 2026-07-13T12:12:00Z | communications_lead | resolved | Posted internal update that the demo frontend had recovered.
+- 2026-07-13T12:12:00Z | communications_lead | monitoring | Posted public status update that frontend access had recovered and monitoring continued.
 - 2026-07-13T12:18:00Z | incident_commander | closed | Closed the incident after sustained healthy checks and linked the post-incident report.
 
 ## Decisions

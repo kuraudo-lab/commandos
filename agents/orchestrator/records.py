@@ -14,6 +14,9 @@ class RecordClient(Protocol):
     def list_active(self) -> list[dict[str, Any]]:
         """Return active incident summaries from the record service."""
 
+    def list_all(self) -> list[dict[str, Any]]:
+        """Return all incident summaries from the record service."""
+
     def get_incident(self, incident_id: str) -> dict[str, Any]:
         """Return one incident record from the record service."""
 
@@ -38,6 +41,9 @@ class RecordClient(Protocol):
     def append_evidence(self, incident_id: str, payload: dict[str, Any]) -> None:
         """Append an evidence row through the record service."""
 
+    def append_communication(self, incident_id: str, payload: dict[str, Any]) -> None:
+        """Append a communication row through the record service."""
+
 
 @dataclass(frozen=True)
 class HttpRecordServiceClient:
@@ -46,6 +52,13 @@ class HttpRecordServiceClient:
 
     def list_active(self) -> list[dict[str, Any]]:
         payload = self._request("GET", "/incidents", params={"status": "active"})
+        incidents = payload.get("incidents", [])
+        if not isinstance(incidents, list):
+            raise RecordServiceError("record service returned invalid incident list")
+        return incidents
+
+    def list_all(self) -> list[dict[str, Any]]:
+        payload = self._request("GET", "/incidents", params={"status": "all"})
         incidents = payload.get("incidents", [])
         if not isinstance(incidents, list):
             raise RecordServiceError("record service returned invalid incident list")
@@ -74,6 +87,9 @@ class HttpRecordServiceClient:
 
     def append_evidence(self, incident_id: str, payload: dict[str, Any]) -> None:
         self._request("POST", f"/incidents/{incident_id}/evidence", json=payload)
+
+    def append_communication(self, incident_id: str, payload: dict[str, Any]) -> None:
+        self._request("POST", f"/incidents/{incident_id}/communications", json=payload)
 
     def _request(
         self,

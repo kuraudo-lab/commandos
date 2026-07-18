@@ -1,5 +1,7 @@
 # Story 11: Build multi-agent orchestrator
 
+Status: Done
+
 Goal:
 
 Build the first multi-agent runtime that coordinates incident response based on
@@ -25,14 +27,13 @@ Scope:
 Acceptance criteria:
 
 - The orchestrator can handle one manually seeded incident.
-- The Incident Commander assigns Investigation Lead, Operations Lead,
-  Communications Lead, and Scribe work.
-- The Investigation Lead gathers evidence and proposes a likely cause.
-- The Operations Lead proposes a recovery command but does not execute it
-  before approval.
-- The Communications Lead creates a status update based on known facts.
-- The Scribe appends timeline, decisions, evidence, and actions to the incident
-  record.
+- The Incident Commander assigns Operations Lead and Communications Lead work.
+- The Operations Lead gathers evidence, proposes a likely cause, and proposes
+  recovery steps and scripts but does not execute them before approval.
+- The Communications Lead uses an LLM to create public-safe status page updates
+  based on known incident facts.
+- Each role records its own timeline, decisions, evidence, actions, approvals,
+  and communications through the record service API.
 - The orchestrator can execute an approved recovery command and verify recovery.
 - The orchestrator records enough structured logs and traces to inspect the
   agent workflow.
@@ -50,3 +51,18 @@ Out of scope:
 - Separate deployments per agent role.
 - Workflow engine integration.
 - Autonomous code changes.
+
+Completion notes:
+
+- Local runtime is started with `make agents local`, which runs the
+  single-process incident orchestrator loop.
+- Active logical roles are Incident Commander, Operations Lead, and
+  Communications Lead. Scribe was removed because record service writes are the
+  durable audit trail.
+- Operations Lead owns investigation, structured remediation proposal, and
+  approved execution through the safe recovery adapter.
+- Communications Lead uses an LLM to draft public-safe status page updates for
+  major public events: triggered, remediation review, remediation approved,
+  monitoring, and resolved.
+- Frontend provides internal incident operations and public status page views.
+- Validated locally with unit tests, config validation, and web UI build.

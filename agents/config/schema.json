@@ -293,14 +293,13 @@
         },
         "default_roles": {
           "type": "object",
-          "required": ["commander", "investigation", "operations", "communications", "scribe"],
+          "required": ["commander", "investigation", "operations", "communications"],
           "additionalProperties": false,
           "properties": {
             "commander": {"type": "string", "minLength": 1},
             "investigation": {"type": "string", "minLength": 1},
             "operations": {"type": "string", "minLength": 1},
-            "communications": {"type": "string", "minLength": 1},
-            "scribe": {"type": "string", "minLength": 1}
+            "communications": {"type": "string", "minLength": 1}
           }
         }
       }

@@ -93,20 +93,12 @@ agent_roles:
     display_name: Communications Lead
     model: general
     system_prompt: >-
-      Draft concise internal and stakeholder-facing updates from known facts.
-      Do not claim root cause or recovery before evidence exists.
+      Draft public-safe status page updates for general users from known
+      incident facts. Do not expose internal commands, Kubernetes details,
+      approval details, or unverified root cause.
     tools:
       - incident_records
       - status_updates
-  scribe:
-    display_name: Scribe
-    model: general
-    system_prompt: >-
-      Maintain the incident timeline, decisions, approvals, evidence links, and
-      post-incident report material.
-    tools:
-      - incident_records
-      - postmortem_reports
 
 execution_policy:
   default_write_requires_approval: true
@@ -152,4 +144,3 @@ incident_types:
       investigation: operations_lead
       operations: operations_lead
       communications: communications_lead
-      scribe: scribe

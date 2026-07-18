@@ -7,11 +7,19 @@ from pathlib import Path
 from typing import Any
 
 from agents.orchestrator.commander import CommanderReviewWorkflow, OperationsExecutionWorkflow
+from agents.orchestrator.communications import CommunicationsWorkflow
 from agents.orchestrator.config import load_orchestrator_config
 from agents.orchestrator.detector import IncidentDetector
 from agents.orchestrator.investigation import InvestigationWorkflow
 from agents.orchestrator.kubernetes import KubectlKubernetesReader
-from agents.orchestrator.llm import InvestigationAdvisor, InvestigationProposal, OpenAiInvestigationAdvisor
+from agents.orchestrator.llm import (
+    CommunicationsAdvisor,
+    InvestigationAdvisor,
+    InvestigationProposal,
+    OpenAiCommunicationsAdvisor,
+    OpenAiInvestigationAdvisor,
+    PublicStatusUpdate,
+)
 from agents.orchestrator.orchestrator import OrchestratorLoop
 from agents.orchestrator.prometheus import HttpPrometheusAlerts
 from agents.orchestrator.records import HttpRecordServiceClient
@@ -290,6 +298,10 @@ def build_agent_loop(args: argparse.Namespace) -> OrchestratorLoop:
             recovery=KubectlRecoveryExecutor(context=context),
             scrape_wait_seconds=args.scrape_wait_seconds,
         ),
+        communications=CommunicationsWorkflow(
+            records=records,
+            advisor=LazyCommunicationsAdvisor(args.env_file),
+        ),
         poll_interval_seconds=args.poll_interval_seconds,
     )
 
@@ -344,6 +356,17 @@ class LazyInvestigationAdvisor(InvestigationAdvisor):
         if self._delegate is None:
             self._delegate = OpenAiInvestigationAdvisor.from_env(self.env_file)
         return self._delegate.propose(prompt_payload)
+
+
+class LazyCommunicationsAdvisor(CommunicationsAdvisor):
+    def __init__(self, env_file: Path) -> None:
+        self.env_file = env_file
+        self._delegate: CommunicationsAdvisor | None = None
+
+    def draft_public_update(self, prompt_payload: dict[str, Any]) -> PublicStatusUpdate:
+        if self._delegate is None:
+            self._delegate = OpenAiCommunicationsAdvisor.from_env(self.env_file)
+        return self._delegate.draft_public_update(prompt_payload)
 
 
 if __name__ == "__main__":

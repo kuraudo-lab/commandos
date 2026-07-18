@@ -91,6 +91,7 @@ function App() {
   const [error, setError] = useState("");
   const [isManualOpen, setManualOpen] = useState(false);
   const [autoRefreshMs, setAutoRefreshMs] = useState(30_000);
+  const [viewMode, setViewMode] = useState<"internal" | "public">("internal");
 
   async function loadList(nextFilter = filter) {
     setError("");
@@ -154,6 +155,19 @@ function App() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <div className="mr-2 flex rounded-md border border-zinc-300 bg-white p-1">
+              {(["internal", "public"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  onClick={() => setViewMode(mode)}
+                  className={`rounded px-3 py-1.5 text-sm capitalize ${
+                    viewMode === mode ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                  }`}
+                >
+                  {mode}
+                </button>
+              ))}
+            </div>
             <div className="inline-flex overflow-hidden rounded-md border border-zinc-300 bg-white">
               <button
                 className="inline-flex items-center gap-2 px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
@@ -235,59 +249,63 @@ function App() {
             </div>
           )}
           {record ? (
-            <IncidentDetail
-              record={record}
-              parsed={parsed}
-              pendingApprovals={pendingApprovals}
-              report={report}
-              onReport={async () => {
-                if (!metadata.post_incident_report) return;
-                setReport(await api.report(metadata.post_incident_report));
-              }}
-              onApproval={async (decision) => {
-                const pending = pendingApprovals[0];
-                if (!pending) return;
-                await api.post(`/incidents/${record.id}/approvals`, {
-                  requested_at: pending["Requested At"] || now(),
-                  requested_by: pending["Requested By"] || "incident_commander",
-                  action: pending.Action || "recovery-action",
-                  approver: "human_operator",
-                  decision_at: now(),
-                  decision,
-                  notes: decision === "approved" ? "Approved from local UI." : "Rejected from local UI.",
-                });
-                await refreshAll();
-              }}
-              onApproveIncident={async () => {
-                await api.post(`/incidents/${record.id}/approve`, {
-                  approved_at: now(),
-                  approver: "human_operator",
-                  notes: "Approved incident response from local UI.",
-                });
-                await refreshAll();
-              }}
-              onClose={async () => {
-                await api.post(`/incidents/${record.id}/close`, {
-                  closed_at: now(),
-                  role: "incident_commander",
-                  message: "Closed from local UI after operator review.",
-                });
-                await refreshAll();
-              }}
-              onReopen={async () => {
-                await api.patch(`/incidents/${record.id}`, {
-                  status: "triaging",
-                  current_status: "Reopened from local UI for additional review.",
-                });
-                await api.post(`/incidents/${record.id}/timeline`, {
-                  timestamp: now(),
-                  role: "incident_commander",
-                  status: "triaging",
-                  text: "Reopened from local UI.",
-                });
-                await refreshAll();
-              }}
-            />
+            viewMode === "public" ? (
+              <PublicStatusPage record={record} parsed={parsed} />
+            ) : (
+              <IncidentDetail
+                record={record}
+                parsed={parsed}
+                pendingApprovals={pendingApprovals}
+                report={report}
+                onReport={async () => {
+                  if (!metadata.post_incident_report) return;
+                  setReport(await api.report(metadata.post_incident_report));
+                }}
+                onApproval={async (decision) => {
+                  const pending = pendingApprovals[0];
+                  if (!pending) return;
+                  await api.post(`/incidents/${record.id}/approvals`, {
+                    requested_at: pending["Requested At"] || now(),
+                    requested_by: pending["Requested By"] || "incident_commander",
+                    action: pending.Action || "recovery-action",
+                    approver: "human_operator",
+                    decision_at: now(),
+                    decision,
+                    notes: decision === "approved" ? "Approved from local UI." : "Rejected from local UI.",
+                  });
+                  await refreshAll();
+                }}
+                onApproveIncident={async () => {
+                  await api.post(`/incidents/${record.id}/approve`, {
+                    approved_at: now(),
+                    approver: "human_operator",
+                    notes: "Approved incident response from local UI.",
+                  });
+                  await refreshAll();
+                }}
+                onClose={async () => {
+                  await api.post(`/incidents/${record.id}/close`, {
+                    closed_at: now(),
+                    role: "incident_commander",
+                    message: "Closed from local UI after operator review.",
+                  });
+                  await refreshAll();
+                }}
+                onReopen={async () => {
+                  await api.patch(`/incidents/${record.id}`, {
+                    status: "triaging",
+                    current_status: "Reopened from local UI for additional review.",
+                  });
+                  await api.post(`/incidents/${record.id}/timeline`, {
+                    timestamp: now(),
+                    role: "incident_commander",
+                    status: "triaging",
+                    text: "Reopened from local UI.",
+                  });
+                  await refreshAll();
+                }}
+              />
+            )
           ) : (
             <div className="rounded-md border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
               Select or create an incident.
@@ -452,6 +470,64 @@ function IncidentDetail({
   );
 }
 
+function PublicStatusPage({ record, parsed }: { record: IncidentRecord; parsed: ParsedRecord }) {
+  const metadata = record.metadata;
+  const publicUpdates = parsed.communications
+    .filter((row) => (row.Audience || "").toLowerCase() === "public")
+    .map((row) => ({
+      time: row.Time || "",
+      ...parsePublicCommunication(row.Message || ""),
+    }))
+    .reverse();
+  const publicTimeline = publicUpdates.length > 0 ? publicUpdates : derivePublicTimeline(parsed.timeline, metadata);
+  const latest = publicUpdates[0];
+  const fallbackStatus = publicStatusFromIncident(record, parsed);
+  const publicStatus = latest?.status || fallbackStatus;
+  const components = latest?.components || metadata.affected_service || "Affected service";
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <div className="mb-2 text-sm font-medium text-zinc-500">Public Status</div>
+            <h2 className="text-2xl font-semibold">{publicStatusLabel(publicStatus)}</h2>
+            <p className="mt-2 max-w-3xl text-sm text-zinc-600">
+              {latest?.message || "No public update has been published for this incident yet."}
+            </p>
+          </div>
+          <StatusBadge status={publicStatus} />
+        </div>
+      </Panel>
+
+      <div className="grid gap-4 md:grid-cols-3">
+        <InfoTile label="Components" value={components} />
+        <InfoTile label="Impact" value={latest?.impact || publicImpactFromStatus(publicStatus)} />
+        <InfoTile label="Last update" value={publicTimeline[0]?.time ? formatTime(publicTimeline[0].time) : "Pending"} />
+      </div>
+
+      <Panel title="Updates">
+        <div className="space-y-3">
+          {publicTimeline.map((update, index) => (
+            <div key={index} className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <StatusBadge status={update.status} />
+                <span className="text-xs text-zinc-500">{formatTime(update.time)}</span>
+              </div>
+              <p className="text-sm font-medium">{update.message}</p>
+              {update.impact && <p className="mt-1 text-sm text-zinc-600">{update.impact}</p>}
+            </div>
+          ))}
+          {publicTimeline.length === 0 && (
+            <div className="rounded-md border border-dashed border-zinc-300 bg-white p-4 text-sm text-zinc-500">
+              No public status updates yet.
+            </div>
+          )}
+        </div>
+      </Panel>
+    </div>
+  );
+}
+
 function ManualIncidentModal({
   onClose,
   onCreate,
@@ -506,7 +582,6 @@ function ManualIncidentModal({
                   investigation: "operations_lead",
                   operations: "operations_lead",
                   communications: "communications_lead",
-                  scribe: "scribe",
                 },
                 signals: [{ source: "manual", name: "ManualIncident", observed_at: now() }],
                 resources: [{ api_version: "v1", kind: "Service", namespace: "otel-demo", name: service }],
@@ -623,6 +698,8 @@ function StatusBadge({ status }: { status: string }) {
     detected: "bg-sky-100 text-sky-800",
     triggered: "bg-cyan-100 text-cyan-800",
     triaging: "bg-indigo-100 text-indigo-800",
+    investigating: "bg-sky-100 text-sky-800",
+    identified: "bg-indigo-100 text-indigo-800",
     awaiting_approval: "bg-amber-100 text-amber-900",
     mitigating: "bg-amber-100 text-amber-900",
     monitoring: "bg-violet-100 text-violet-800",
@@ -697,6 +774,96 @@ function latestPendingApprovals(rows: Array<Record<string, string>>) {
     const decision = (row.Decision || "").toLowerCase();
     return !decision || decision === "pending";
   });
+}
+
+function parsePublicCommunication(message: string) {
+  const withoutMarker = message.replace(/^\[[^\]]+\]\s*/, "");
+  const entries = withoutMarker.split(";").map((part) => part.trim());
+  const values = new Map<string, string>();
+  entries.forEach((entry) => {
+    const separator = entry.indexOf("=");
+    if (separator < 0) return;
+    values.set(entry.slice(0, separator).trim(), entry.slice(separator + 1).trim());
+  });
+  return {
+    status: values.get("status") || "investigating",
+    components: values.get("components") || "",
+    impact: values.get("impact") || "",
+    message: values.get("message") || message,
+    confidence: values.get("confidence") || "",
+  };
+}
+
+function publicStatusFromIncident(record: IncidentRecord, parsed: ParsedRecord) {
+  const status = record.metadata.status;
+  if (status === "resolved" || status === "closed") return "resolved";
+  if (status === "monitoring") return "monitoring";
+  if (status === "awaiting_approval") {
+    const pending = latestPendingApprovals(parsed.approvals)[0];
+    return pending?.Action === "resolve-incident" ? "monitoring" : "identified";
+  }
+  if (status === "mitigating" || status === "triaging") return "identified";
+  return "investigating";
+}
+
+function publicStatusLabel(status: string) {
+  const labels: Record<string, string> = {
+    investigating: "Investigating an issue",
+    identified: "Issue identified",
+    monitoring: "Monitoring recovery",
+    resolved: "Incident resolved",
+  };
+  return labels[status] || "Service status update";
+}
+
+function publicImpactFromStatus(status: string) {
+  if (status === "resolved") return "Service has recovered.";
+  if (status === "monitoring") return "Service is recovering and under monitoring.";
+  if (status === "identified") return "The team has identified the issue and is working on a fix.";
+  return "Some users may experience degraded access.";
+}
+
+function derivePublicTimeline(
+  timeline: ParsedRecord["timeline"],
+  metadata: Record<string, any>,
+) {
+  const derived = timeline
+    .map((item) => {
+      const status = publicStatusFromTimelineStatus(item.status);
+      if (!status) return null;
+      return {
+        time: item.time,
+        status,
+        components: String(metadata.affected_service || "Affected service"),
+        impact: publicImpactFromStatus(status),
+        message: publicTimelineMessage(status),
+        confidence: "",
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => Boolean(item));
+  return collapseAdjacentPublicUpdates(derived).reverse();
+}
+
+function publicStatusFromTimelineStatus(status: string) {
+  if (status === "detected" || status === "triggered") return "investigating";
+  if (status === "triaging" || status === "awaiting_approval" || status === "mitigating") return "identified";
+  if (status === "monitoring") return "monitoring";
+  if (status === "resolved" || status === "closed") return "resolved";
+  return "";
+}
+
+function publicTimelineMessage(status: string) {
+  const messages: Record<string, string> = {
+    investigating: "We are investigating an issue affecting this service.",
+    identified: "The issue has been identified and the team is working on a fix.",
+    monitoring: "A mitigation has been applied and we are monitoring recovery.",
+    resolved: "This incident has been resolved.",
+  };
+  return messages[status] || "A status update is available.";
+}
+
+function collapseAdjacentPublicUpdates<T extends { status: string }>(updates: T[]) {
+  return updates.filter((item, index) => index === 0 || item.status !== updates[index - 1].status);
 }
 
 function now() {

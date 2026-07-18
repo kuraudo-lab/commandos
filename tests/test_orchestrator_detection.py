@@ -54,7 +54,6 @@ def make_config() -> dict:
                     "investigation": "operations_lead",
                     "operations": "operations_lead",
                     "communications": "communications_lead",
-                    "scribe": "scribe",
                 },
             }
         ],

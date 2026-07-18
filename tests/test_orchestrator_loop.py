@@ -31,11 +31,12 @@ def test_orchestrator_loop_runs_all_steps_in_order() -> None:
         investigation=FakeWorkflow("investigate", calls, FakeResult(processed=True)),
         review=FakeWorkflow("review", calls, FakeResult(processed=True)),
         operations=FakeWorkflow("operate", calls, FakeResult(processed=False)),
+        communications=FakeWorkflow("communicate", calls, FakeResult(processed=True)),
     )
 
     loop.run_once()
 
-    assert calls == ["detect", "investigate", "review", "operate"]
+    assert calls == ["detect", "investigate", "review", "operate", "communicate"]
 
 
 class FakePrometheus:
@@ -84,8 +85,9 @@ def test_orchestrator_loop_accepts_real_detector_workflow() -> None:
         investigation=FakeWorkflow("investigate", calls, FakeResult()),
         review=FakeWorkflow("review", calls, FakeResult()),
         operations=FakeWorkflow("operate", calls, FakeResult()),
+        communications=FakeWorkflow("communicate", calls, FakeResult()),
     )
 
     loop.run_once()
 
-    assert calls == ["investigate", "review", "operate"]
+    assert calls == ["investigate", "review", "operate", "communicate"]

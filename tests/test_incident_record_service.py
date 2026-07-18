@@ -50,7 +50,6 @@ def create_payload() -> dict:
             "investigation": "operations_lead",
             "operations": "operations_lead",
             "communications": "communications_lead",
-            "scribe": "scribe",
         },
         "signals": [
             {

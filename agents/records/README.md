@@ -127,12 +127,12 @@ snapshots to the record:
 ```markdown
 | Time | Role | Type | Reference | Summary |
 | --- | --- | --- | --- | --- |
-| 2026-07-13T12:01:00Z | investigation_lead | kubernetes | `kubectl get endpoints frontend-proxy -n otel-demo` | No endpoints were present. |
+| 2026-07-13T12:01:00Z | operations_lead | kubernetes | `kubectl get endpoints frontend-proxy -n otel-demo` | No endpoints were present. |
 ```
 
 ## Communications
 
-Communications are operator-facing or stakeholder-facing updates:
+Communications are public-safe status page updates:
 
 ```markdown
 | Time | Role | Audience | Message |

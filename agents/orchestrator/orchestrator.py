@@ -6,6 +6,7 @@ import time
 from typing import Protocol
 
 from agents.orchestrator.commander import CommanderReviewWorkflow, OperationsExecutionWorkflow
+from agents.orchestrator.communications import CommunicationsWorkflow
 from agents.orchestrator.detector import IncidentDetector
 from agents.orchestrator.investigation import InvestigationWorkflow
 
@@ -24,6 +25,7 @@ class OrchestratorLoop:
     investigation: InvestigationWorkflow
     review: CommanderReviewWorkflow
     operations: OperationsExecutionWorkflow
+    communications: CommunicationsWorkflow
     poll_interval_seconds: float = 5.0
 
     def run_forever(self) -> None:
@@ -41,6 +43,7 @@ class OrchestratorLoop:
             ("investigate", self.investigation),
             ("review", self.review),
             ("operate", self.operations),
+            ("communicate", self.communications),
         )
         for name, workflow in steps:
             try:
