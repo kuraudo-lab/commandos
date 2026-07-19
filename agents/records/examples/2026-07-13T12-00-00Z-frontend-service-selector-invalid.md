@@ -61,6 +61,7 @@ traffic is healthy.
 - 2026-07-13T12:05:00Z | operations_lead | mitigating | Applied the approved remediation and restored the Service selector.
 - 2026-07-13T12:07:00Z | operations_lead | monitoring | Verified endpoints were present and Grafana showed frontend request recovery.
 - 2026-07-13T12:12:00Z | communications_lead | monitoring | Posted public status update that frontend access had recovered and monitoring continued.
+- 2026-07-13T12:17:00Z | incident_commander | resolved | Marked the incident resolved after the post-clear monitoring window stayed healthy.
 - 2026-07-13T12:18:00Z | incident_commander | closed | Closed the incident after sustained healthy checks and linked the post-incident report.
 
 ## Decisions
@@ -68,6 +69,7 @@ traffic is healthy.
 | Time | Role | Decision | Rationale | Outcome |
 | --- | --- | --- | --- | --- |
 | 2026-07-13T12:03:00Z | incident_commander | Request approval for `frontend-selector-remediation-plan` | Investigation showed selector drift and the proposed remediation requires approval. | Approval requested |
+| 2026-07-13T12:17:00Z | incident_commander | Resolve the incident | Endpoints, frontend traffic, and status updates stayed healthy during monitoring. | Resolved |
 | 2026-07-13T12:18:00Z | incident_commander | Close the incident | Endpoints and frontend checks stayed healthy during monitoring. | Closed |
 
 ## Actions
