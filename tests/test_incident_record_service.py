@@ -328,6 +328,80 @@ def test_resolve_approval_marks_incident_resolved_and_closed(tmp_path: Path) -> 
     ]
 
 
+def test_generate_postmortem_requires_resolved_or_closed_incident(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+
+    response = client.post(f"/incidents/{incident_id}/postmortem")
+
+    assert response.status_code == 409
+    assert "cannot generate post-mortem" in response.json()["detail"]
+
+
+def test_generate_postmortem_writes_report_and_links_record(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+    client.post(
+        f"/incidents/{incident_id}/decisions",
+        json={
+            "time": "2026-07-13T12:03:00Z",
+            "role": "incident_commander",
+            "decision": "Request selector fix",
+            "rationale": "The frontend Service selector no longer matched ready pods.",
+            "outcome": "Approved",
+        },
+    )
+    client.post(
+        f"/incidents/{incident_id}/actions",
+        json={
+            "time": "2026-07-13T12:05:00Z",
+            "role": "operations_lead",
+            "action": "Recover frontend Service selector",
+            "command": "kubectl patch service frontend-proxy",
+            "result": "Endpoints restored.",
+        },
+    )
+    client.post(
+        f"/incidents/{incident_id}/evidence",
+        json={
+            "time": "2026-07-13T12:07:00Z",
+            "role": "operations_lead",
+            "type": "prometheus",
+            "reference": "http://localhost:9090/graph",
+            "summary": "Blackbox success returned to 1.",
+        },
+    )
+    client.post(
+        f"/incidents/{incident_id}/approvals",
+        json={
+            "requested_at": "2026-07-13T12:20:00Z",
+            "requested_by": "incident_commander",
+            "action": "resolve-incident",
+            "approver": "human_operator",
+            "decision_at": "2026-07-13T12:21:00Z",
+            "decision": "approved",
+            "notes": "Stable after monitoring.",
+        },
+    )
+
+    response = client.post(f"/incidents/{incident_id}/postmortem")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["report_path"] == f"{incident_id}-postmortem.md"
+    assert "# Post-Mortem:" in payload["markdown"]
+    assert "## Root Cause Analysis" in payload["markdown"]
+    assert "The frontend Service selector no longer matched ready pods." in payload["markdown"]
+    assert "Blackbox success returned to 1." in payload["markdown"]
+    assert "Known limitation" in payload["markdown"]
+    assert payload["record"]["metadata"]["post_incident_report"] == payload["report_path"]
+    assert f"- Report: `{payload['report_path']}`" in payload["record"]["markdown"]
+
+    report_response = client.get(f"/reports/{payload['report_path']}")
+    assert report_response.status_code == 200
+    assert report_response.text == payload["markdown"]
+
+
 def test_concurrent_timeline_appends_do_not_drop_updates(tmp_path: Path) -> None:
     store = MarkdownRecordStore(records_dir=tmp_path / "incidents")
     incident = store.create(create_payload_model())

@@ -143,4 +143,11 @@ class AppendResponse(BaseModel):
     markdown: str
 
 
+class PostmortemReportResponse(BaseModel):
+    incident_id: str
+    report_path: str
+    markdown: str
+    record: IncidentRecord
+
+
 IncidentListStatus = Literal["active", "closed", "all"]

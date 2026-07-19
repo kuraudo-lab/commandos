@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import {
   Check,
   CircleDot,
+  Download,
   FileText,
   RefreshCw,
   ShieldAlert,
@@ -80,6 +81,18 @@ const api = {
     if (!response.ok) throw new Error(`report failed: ${response.status}`);
     return response.text();
   },
+  async generatePostmortem(id: string): Promise<{
+    incident_id: string;
+    report_path: string;
+    markdown: string;
+    record: IncidentRecord;
+  }> {
+    const response = await fetch(`/api/incidents/${id}/postmortem`, {
+      method: "POST",
+    });
+    if (!response.ok) throw new Error(`generate report failed: ${response.status}`);
+    return response.json();
+  },
 };
 
 function App() {
@@ -92,6 +105,7 @@ function App() {
   const [isManualOpen, setManualOpen] = useState(false);
   const [autoRefreshMs, setAutoRefreshMs] = useState(30_000);
   const [viewMode, setViewMode] = useState<"internal" | "public">("internal");
+  const [isGeneratingReport, setGeneratingReport] = useState(false);
 
   async function loadList(nextFilter = filter) {
     setError("");
@@ -257,6 +271,18 @@ function App() {
                 parsed={parsed}
                 pendingApprovals={pendingApprovals}
                 report={report}
+                isGeneratingReport={isGeneratingReport}
+                onGenerateReport={async () => {
+                  setGeneratingReport(true);
+                  try {
+                    const generated = await api.generatePostmortem(record.id);
+                    setRecord(generated.record);
+                    setReport(generated.markdown);
+                    await loadList();
+                  } finally {
+                    setGeneratingReport(false);
+                  }
+                }}
                 onReport={async () => {
                   if (!metadata.post_incident_report) return;
                   setReport(await api.report(metadata.post_incident_report));
@@ -334,6 +360,8 @@ function IncidentDetail({
   parsed,
   pendingApprovals,
   report,
+  isGeneratingReport,
+  onGenerateReport,
   onReport,
   onApproval,
   onApproveIncident,
@@ -344,6 +372,8 @@ function IncidentDetail({
   parsed: ParsedRecord;
   pendingApprovals: Array<Record<string, string>>;
   report: string;
+  isGeneratingReport: boolean;
+  onGenerateReport: () => Promise<void>;
   onReport: () => Promise<void>;
   onApproval: (decision: "approved" | "rejected") => Promise<void>;
   onApproveIncident: () => Promise<void>;
@@ -351,6 +381,8 @@ function IncidentDetail({
   onReopen: () => Promise<void>;
 }) {
   const metadata = record.metadata;
+  const canGenerateReport = metadata.status === "resolved" || metadata.status === "closed";
+  const reportPath = String(metadata.post_incident_report || "");
   return (
     <div className="space-y-4">
       <Panel>
@@ -374,6 +406,13 @@ function IncidentDetail({
             )}
             <Button variant="outline" onClick={onReport} disabled={!metadata.post_incident_report}>
               <FileText className="h-4 w-4" /> Load report
+            </Button>
+            <Button
+              variant="outline"
+              onClick={onGenerateReport}
+              disabled={!canGenerateReport || isGeneratingReport}
+            >
+              <FileText className="h-4 w-4" /> {isGeneratingReport ? "Generating" : "Generate report"}
             </Button>
           </div>
         </div>
@@ -459,10 +498,22 @@ function IncidentDetail({
         <TablePanel title="Evidence" rows={parsed.evidence} />
         <TablePanel title="Communications" rows={parsed.communications} />
         <Panel title="Post-incident report">
-          {report ? (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 text-sm text-zinc-500">
+              {reportPath || "No report linked."}
+            </div>
+            {reportPath && (
+              <a
+                className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
+                href={`/api/reports/${reportPath}`}
+                download
+              >
+                <Download className="h-4 w-4" /> Download Markdown
+              </a>
+            )}
+          </div>
+          {report && (
             <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-3 text-xs text-zinc-50">{report}</pre>
-          ) : (
-            <div className="text-sm text-zinc-500">{metadata.post_incident_report || "No report linked."}</div>
           )}
         </Panel>
       </div>

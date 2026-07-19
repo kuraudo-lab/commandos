@@ -40,6 +40,11 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 OPERATIONS_REMEDIATION_APPROVAL_ACTION = "operations-remediation-plan"
 RESOLVE_INCIDENT_APPROVAL_ACTION = "resolve-incident"
 CLOSED_STATUSES = {"closed", "resolved"}
+REPORT_EVIDENCE_GROUPS = {
+    "metrics": {"metric", "metrics", "prometheus", "grafana"},
+    "logs": {"log", "logs", "loki"},
+    "traces": {"trace", "traces", "tempo"},
+}
 
 
 class RecordNotFoundError(Exception):
@@ -379,6 +384,26 @@ class MarkdownRecordStore:
             raise RecordNotFoundError(report_path)
         return path.read_text(encoding="utf-8")
 
+    def generate_postmortem(self, incident_id: str) -> tuple[str, str, IncidentRecord]:
+        with self._lock_for(incident_id):
+            metadata, body = self._read_parts(incident_id)
+            if metadata.get("status") not in CLOSED_STATUSES:
+                raise InvalidIncidentTransitionError(
+                    f"cannot generate post-mortem for incident {incident_id} "
+                    f"with status {metadata.get('status')}"
+                )
+            report_path = f"{incident_id}-postmortem.md"
+            report_markdown = render_postmortem_report(metadata, body)
+            self._write_report(report_path, report_markdown)
+            metadata["post_incident_report"] = report_path
+            body = replace_section_body(
+                body,
+                "Post-Incident Report",
+                f"- Report: `{report_path}`",
+            )
+            self._write_parts(incident_id, metadata, body)
+        return report_path, report_markdown, self.get(incident_id)
+
     def _append(self, incident_id: str, append: SectionAppend) -> IncidentRecord:
         with self._lock_for(incident_id):
             metadata, body = self._read_parts(incident_id)
@@ -412,6 +437,15 @@ class MarkdownRecordStore:
         temporary_path.write_text(markdown, encoding="utf-8")
         temporary_path.replace(path)
         self.update_hook.after_write(incident_id, path)
+
+    def _write_report(self, report_path: str, markdown: str) -> None:
+        path = (self.reports_dir / report_path).resolve()
+        if not path.is_relative_to(self.reports_dir.resolve()):
+            raise InvalidRecordIdError(report_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_suffix(path.suffix + ".tmp")
+        temporary_path.write_text(markdown, encoding="utf-8")
+        temporary_path.replace(path)
 
 
 def file_safe_timestamp(timestamp: str) -> str:
@@ -480,6 +514,252 @@ def render_new_record(metadata: dict, summary: str, current_status: str) -> str:
         ]
     )
     return join_front_matter(metadata, body)
+
+
+def render_postmortem_report(metadata: dict, body: str) -> str:
+    timeline = parse_timeline_entries(extract_section(body, "Timeline"))
+    decisions = parse_markdown_table(extract_section(body, "Decisions"))
+    actions = parse_markdown_table(extract_section(body, "Actions"))
+    approvals = parse_markdown_table(extract_section(body, "Approvals"))
+    evidence = parse_markdown_table(extract_section(body, "Evidence"))
+    communications = parse_markdown_table(extract_section(body, "Communications"))
+    grouped_evidence = group_evidence(evidence)
+    title = metadata.get("title") or metadata.get("id") or "Incident"
+
+    sections = [
+        f"# Post-Mortem: {title}",
+        "",
+        "## Incident Summary",
+        "",
+        f"- Incident ID: `{metadata.get('id', '')}`",
+        f"- Severity: {metadata.get('severity', '')}",
+        f"- Affected service: {metadata.get('affected_service', '')}",
+        f"- Environment: {metadata.get('environment', '')}",
+        f"- First signal: {metadata.get('first_signal_at', '')}",
+        f"- Closed at: {metadata.get('closed_at') or 'not recorded'}",
+        "",
+        extract_section(body, "Summary") or "No summary recorded.",
+        "",
+        "## Timeline",
+        "",
+        render_bullet_lines(
+            f"{item['time']} | {item['role']} | {item['status']} | {item['text']}"
+            for item in timeline
+        ),
+        "",
+        "## Root Cause Analysis",
+        "",
+        render_root_cause_analysis(decisions, actions, evidence),
+        "",
+        "## Metrics",
+        "",
+        render_evidence_group(
+            grouped_evidence["metrics"],
+            "No metric evidence was recorded.",
+        ),
+        "",
+        "## Logs",
+        "",
+        render_evidence_group(
+            grouped_evidence["logs"],
+            "No log evidence was recorded. Known limitation: the operations lead "
+            "agent does not collect logs during incidents yet.",
+        ),
+        "",
+        "## Traces",
+        "",
+        render_evidence_group(grouped_evidence["traces"], "No trace evidence was recorded."),
+        "",
+        "## Other Evidence",
+        "",
+        render_evidence_group(grouped_evidence["other"], "No other evidence was recorded."),
+        "",
+        "## Decisions And Actions",
+        "",
+        render_decisions_and_actions(decisions, actions, approvals),
+        "",
+        "## Communications",
+        "",
+        render_table_rows(
+            communications,
+            ["Time", "Role", "Audience", "Message"],
+            "No communications were recorded.",
+        ),
+        "",
+    ]
+    return "\n".join(sections).rstrip() + "\n"
+
+
+def extract_section(body: str, section: str) -> str:
+    lines = body.splitlines()
+    start, end = section_bounds(lines, section)
+    return "\n".join(lines[start + 1 : end]).strip()
+
+
+def parse_timeline_entries(text: str) -> list[dict[str, str]]:
+    entries = []
+    for line in text.splitlines():
+        if not line.startswith("- "):
+            continue
+        parts = line[2:].split(" | ")
+        entries.append(
+            {
+                "time": parts[0] if len(parts) > 0 else "",
+                "role": parts[1] if len(parts) > 1 else "",
+                "status": parts[2] if len(parts) > 2 else "",
+                "text": " | ".join(parts[3:]) if len(parts) > 3 else "",
+            }
+        )
+    return entries
+
+
+def parse_markdown_table(text: str) -> list[dict[str, str]]:
+    rows = [
+        [cell.strip() for cell in line.split("|")[1:-1]]
+        for line in text.splitlines()
+        if line.startswith("|")
+    ]
+    if len(rows) < 2:
+        return []
+    headers = rows[0]
+    return [
+        {
+            header: row[index] if index < len(row) else ""
+            for index, header in enumerate(headers)
+        }
+        for row in rows[2:]
+        if any(row)
+    ]
+
+
+def group_evidence(rows: list[dict[str, str]]) -> dict[str, list[dict[str, str]]]:
+    grouped: dict[str, list[dict[str, str]]] = {
+        "metrics": [],
+        "logs": [],
+        "traces": [],
+        "other": [],
+    }
+    for row in rows:
+        evidence_type = row.get("Type", "").strip().lower()
+        group = "other"
+        for candidate, aliases in REPORT_EVIDENCE_GROUPS.items():
+            if evidence_type in aliases:
+                group = candidate
+                break
+        grouped[group].append(row)
+    return grouped
+
+
+def render_root_cause_analysis(
+    decisions: list[dict[str, str]],
+    actions: list[dict[str, str]],
+    evidence: list[dict[str, str]],
+) -> str:
+    lines = [
+        "### Probable Root Cause",
+        "",
+        choose_root_cause_line(decisions, evidence),
+        "",
+        "### Remediation",
+        "",
+        choose_remediation_line(actions),
+        "",
+        "### Follow-Up",
+        "",
+        "- Confirm the incident owner reviews this report and records any corrective actions outside the incident timeline.",
+    ]
+    return "\n".join(lines)
+
+
+def choose_root_cause_line(
+    decisions: list[dict[str, str]],
+    evidence: list[dict[str, str]],
+) -> str:
+    for row in reversed(decisions):
+        rationale = row.get("Rationale", "").strip()
+        if rationale:
+            return f"- {rationale}"
+    for row in reversed(evidence):
+        summary = row.get("Summary", "").strip()
+        if summary:
+            return f"- {summary}"
+    return "- Root cause was not explicitly recorded in the incident record."
+
+
+def choose_remediation_line(actions: list[dict[str, str]]) -> str:
+    for row in reversed(actions):
+        action = row.get("Action", "").strip()
+        result = row.get("Result", "").strip()
+        if action and result:
+            return f"- {action}: {result}"
+        if action:
+            return f"- {action}"
+    return "- No remediation action was recorded."
+
+
+def render_decisions_and_actions(
+    decisions: list[dict[str, str]],
+    actions: list[dict[str, str]],
+    approvals: list[dict[str, str]],
+) -> str:
+    return "\n\n".join(
+        [
+            "### Decisions\n\n"
+            + render_table_rows(
+                decisions,
+                ["Time", "Role", "Decision", "Rationale", "Outcome"],
+                "No decisions were recorded.",
+            ),
+            "### Actions\n\n"
+            + render_table_rows(
+                actions,
+                ["Time", "Role", "Action", "Command", "Result"],
+                "No actions were recorded.",
+            ),
+            "### Approvals\n\n"
+            + render_table_rows(
+                approvals,
+                [
+                    "Requested At",
+                    "Requested By",
+                    "Action",
+                    "Approver",
+                    "Decision At",
+                    "Decision",
+                    "Notes",
+                ],
+                "No approvals were recorded.",
+            ),
+        ]
+    )
+
+
+def render_evidence_group(rows: list[dict[str, str]], empty_text: str) -> str:
+    return render_table_rows(rows, ["Time", "Role", "Type", "Reference", "Summary"], empty_text)
+
+
+def render_table_rows(rows: list[dict[str, str]], headers: list[str], empty_text: str) -> str:
+    if not rows:
+        return empty_text
+    table = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in rows:
+        cells = [escape_table_cell(row.get(header, "")) for header in headers]
+        table.append("| " + " | ".join(cells) + " |")
+    return "\n".join(table)
+
+
+def render_bullet_lines(lines) -> str:
+    items = [line for line in lines if line.strip()]
+    if not items:
+        return "No timeline entries were recorded."
+    return "\n".join(f"- {item}" for item in items)
+
+
+def escape_table_cell(value: str) -> str:
+    return str(value).replace("|", "\\|").replace("\n", " ")
 
 
 def replace_section_body(body: str, section: str, content: str) -> str:

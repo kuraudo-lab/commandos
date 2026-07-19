@@ -41,6 +41,9 @@ Core APIs:
 - `POST /incidents/{incident_id}/approvals`: append an approval row.
 - `POST /incidents/{incident_id}/evidence`: append an evidence row.
 - `POST /incidents/{incident_id}/communications`: append a communication row.
+- `POST /incidents/{incident_id}/postmortem`: generate or refresh a Markdown
+  post-mortem report for a resolved or closed incident, store it under
+  `storage.postmortem_reports_path`, and link it from the incident record.
 - `GET /reports/{report_path}`: fetch a generated post-incident report.
 
 The operator UI is a separate service under `agents/web_ui`. `make serve local`

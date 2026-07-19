@@ -18,6 +18,7 @@ from agents.record_service.models import (
     IncidentListResponse,
     IncidentListStatus,
     IncidentRecord,
+    PostmortemReportResponse,
     StatusUpdateAppendRequest,
     TimelineAppendRequest,
     UpdateIncidentRequest,
@@ -164,6 +165,24 @@ def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
             incident_id=incident_id,
             section="Communications",
             markdown=record.markdown,
+        )
+
+    @app.post(
+        "/incidents/{incident_id}/postmortem",
+        response_model=PostmortemReportResponse,
+    )
+    def generate_postmortem(incident_id: str) -> PostmortemReportResponse:
+        try:
+            report_path, markdown, record = record_store.generate_postmortem(incident_id)
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InvalidIncidentTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return PostmortemReportResponse(
+            incident_id=incident_id,
+            report_path=report_path,
+            markdown=markdown,
+            record=record,
         )
 
     @app.get("/reports/{report_path:path}")
