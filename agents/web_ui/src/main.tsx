@@ -383,6 +383,20 @@ function IncidentDetail({
   const metadata = record.metadata;
   const canGenerateReport = metadata.status === "resolved" || metadata.status === "closed";
   const reportPath = String(metadata.post_incident_report || "");
+  const [activeTab, setActiveTab] = useState<"activity" | "postmortem">("activity");
+
+  async function openPostmortemTab() {
+    setActiveTab("postmortem");
+    if (reportPath && !report) {
+      await onReport();
+    }
+  }
+
+  async function generateReport() {
+    await onGenerateReport();
+    setActiveTab("postmortem");
+  }
+
   return (
     <div className="space-y-4">
       <Panel>
@@ -404,16 +418,6 @@ function IncidentDetail({
             ) : (
               <Button variant="outline" onClick={onClose}>Close</Button>
             )}
-            <Button variant="outline" onClick={onReport} disabled={!metadata.post_incident_report}>
-              <FileText className="h-4 w-4" /> Load report
-            </Button>
-            <Button
-              variant="outline"
-              onClick={onGenerateReport}
-              disabled={!canGenerateReport || isGeneratingReport}
-            >
-              <FileText className="h-4 w-4" /> {isGeneratingReport ? "Generating" : "Generate report"}
-            </Button>
           </div>
         </div>
         <div className="grid gap-3 md:grid-cols-3">
@@ -423,100 +427,136 @@ function IncidentDetail({
         </div>
       </Panel>
 
-      {metadata.status === "detected" && (
-        <Panel className="border-sky-300 bg-sky-50">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 font-semibold text-sky-950">
-                <ShieldAlert className="h-4 w-4" /> Incident approval required
-              </div>
-              <p className="mt-1 text-sm text-sky-800">
-                A configured alert matched this incident type. Approve it to trigger the incident response workflow.
-              </p>
-            </div>
-            <Button className="bg-sky-700 hover:bg-sky-800" onClick={onApproveIncident}>
-              <Check className="h-4 w-4" /> Approve incident
-            </Button>
-          </div>
-        </Panel>
-      )}
-
-      {pendingApprovals.length > 0 && (
-        <Panel className="border-amber-300 bg-amber-50">
-          <div className="mb-3 flex items-start justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2 font-semibold text-amber-950">
-                <ShieldAlert className="h-4 w-4" /> Pending approval
-              </div>
-              <p className="text-sm text-amber-800">
-                {pendingApprovals[0].Action || "Protected action"} requested by{" "}
-                {pendingApprovals[0]["Requested By"] || "unknown"}
-              </p>
-            </div>
-            <div className="flex gap-2">
-              <Button className="bg-emerald-700 hover:bg-emerald-800" onClick={() => onApproval("approved")}>
-                <Check className="h-4 w-4" /> Approve
-              </Button>
-              <Button className="bg-red-700 hover:bg-red-800" onClick={() => onApproval("rejected")}>
-                <X className="h-4 w-4" /> Reject
-              </Button>
-            </div>
-          </div>
-          <div className="text-xs text-amber-800">{pendingApprovals[0].Notes}</div>
-        </Panel>
-      )}
-
-      <div className="grid gap-4 xl:grid-cols-[1.2fr_.8fr]">
-        <Panel title="Timeline">
-          <div className="space-y-2">
-            {parsed.timeline.map((item, index) => (
-              <div key={index} className="grid grid-cols-[150px_130px_110px_1fr] gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-2 text-sm">
-                <span className="text-zinc-500">{formatTime(item.time)}</span>
-                <span className="font-medium">{item.role}</span>
-                <StatusBadge status={item.status} />
-                <span>{item.text}</span>
-              </div>
-            ))}
-          </div>
-        </Panel>
-        <Panel title="Agent assignments">
-          <div className="grid gap-2">
-            {Object.entries(metadata.roles || {}).map(([slot, role]) => (
-              <div key={slot} className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm">
-                <span className="text-zinc-500">{slot}</span>
-                <span className="font-medium">{String(role)}</span>
-              </div>
-            ))}
-          </div>
-        </Panel>
+      <div className="flex rounded-md border border-zinc-300 bg-white p-1">
+        <button
+          onClick={() => setActiveTab("activity")}
+          className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
+            activeTab === "activity" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+          }`}
+        >
+          Activity
+        </button>
+        <button
+          onClick={() => openPostmortemTab().catch(() => undefined)}
+          className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
+            activeTab === "postmortem" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+          }`}
+        >
+          Post-mortem
+        </button>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <TablePanel title="Decisions" rows={parsed.decisions} />
-        <TablePanel title="Actions" rows={parsed.actions} />
-        <TablePanel title="Approvals" rows={parsed.approvals} />
-        <TablePanel title="Evidence" rows={parsed.evidence} />
-        <TablePanel title="Communications" rows={parsed.communications} />
+      {activeTab === "activity" ? (
+        <>
+          {metadata.status === "detected" && (
+            <Panel className="border-sky-300 bg-sky-50">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 font-semibold text-sky-950">
+                    <ShieldAlert className="h-4 w-4" /> Incident approval required
+                  </div>
+                  <p className="mt-1 text-sm text-sky-800">
+                    A configured alert matched this incident type. Approve it to trigger the incident response workflow.
+                  </p>
+                </div>
+                <Button className="bg-sky-700 hover:bg-sky-800" onClick={onApproveIncident}>
+                  <Check className="h-4 w-4" /> Approve incident
+                </Button>
+              </div>
+            </Panel>
+          )}
+
+          {pendingApprovals.length > 0 && (
+            <Panel className="border-amber-300 bg-amber-50">
+              <div className="mb-3 flex items-start justify-between gap-3">
+                <div>
+                  <div className="flex items-center gap-2 font-semibold text-amber-950">
+                    <ShieldAlert className="h-4 w-4" /> Pending approval
+                  </div>
+                  <p className="text-sm text-amber-800">
+                    {pendingApprovals[0].Action || "Protected action"} requested by{" "}
+                    {pendingApprovals[0]["Requested By"] || "unknown"}
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  <Button className="bg-emerald-700 hover:bg-emerald-800" onClick={() => onApproval("approved")}>
+                    <Check className="h-4 w-4" /> Approve
+                  </Button>
+                  <Button className="bg-red-700 hover:bg-red-800" onClick={() => onApproval("rejected")}>
+                    <X className="h-4 w-4" /> Reject
+                  </Button>
+                </div>
+              </div>
+              <div className="text-xs text-amber-800">{pendingApprovals[0].Notes}</div>
+            </Panel>
+          )}
+
+          <div className="grid gap-4 xl:grid-cols-[1.2fr_.8fr]">
+            <Panel title="Timeline">
+              <div className="space-y-2">
+                {parsed.timeline.map((item, index) => (
+                  <div key={index} className="grid grid-cols-[150px_130px_110px_1fr] gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-2 text-sm">
+                    <span className="text-zinc-500">{formatTime(item.time)}</span>
+                    <span className="font-medium">{item.role}</span>
+                    <StatusBadge status={item.status} />
+                    <span>{item.text}</span>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+            <Panel title="Agent assignments">
+              <div className="grid gap-2">
+                {Object.entries(metadata.roles || {}).map(([slot, role]) => (
+                  <div key={slot} className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm">
+                    <span className="text-zinc-500">{slot}</span>
+                    <span className="font-medium">{String(role)}</span>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          </div>
+
+          <div className="grid gap-4 xl:grid-cols-2">
+            <TablePanel title="Decisions" rows={parsed.decisions} />
+            <TablePanel title="Actions" rows={parsed.actions} />
+            <TablePanel title="Approvals" rows={parsed.approvals} />
+            <TablePanel title="Evidence" rows={parsed.evidence} />
+            <TablePanel title="Communications" rows={parsed.communications} />
+          </div>
+        </>
+      ) : (
         <Panel title="Post-incident report">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 text-sm text-zinc-500">
               {reportPath || "No report linked."}
             </div>
-            {reportPath && (
-              <a
-                className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
-                href={`/api/reports/${reportPath}`}
-                download
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={onReport} disabled={!reportPath}>
+                <FileText className="h-4 w-4" /> Load report
+              </Button>
+              <Button
+                variant="outline"
+                onClick={generateReport}
+                disabled={!canGenerateReport || isGeneratingReport}
               >
-                <Download className="h-4 w-4" /> Download Markdown
-              </a>
-            )}
+                <FileText className="h-4 w-4" /> {isGeneratingReport ? "Generating" : "Generate report"}
+              </Button>
+              {reportPath && (
+                <a
+                  className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
+                  href={`/api/reports/${reportPath}`}
+                  download
+                >
+                  <Download className="h-4 w-4" /> Download Markdown
+                </a>
+              )}
+            </div>
           </div>
           {report && (
-            <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-3 text-xs text-zinc-50">{report}</pre>
+            <pre className="min-h-[28rem] overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-3 text-xs text-zinc-50">{report}</pre>
           )}
         </Panel>
-      </div>
+      )}
     </div>
   );
 }
