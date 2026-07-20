@@ -47,6 +47,12 @@ type ParsedRecord = {
   communications: Array<Record<string, string>>;
 };
 
+type MarkdownBlock =
+  | { type: "heading"; level: number; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "table"; rows: string[][] }
+  | { type: "paragraph"; text: string };
+
 const api = {
   async list(status: string): Promise<{ incidents: IncidentSummary[] }> {
     const response = await fetch(`/api/incidents?status=${status}`);
@@ -553,7 +559,7 @@ function IncidentDetail({
             </div>
           </div>
           {report && (
-            <pre className="min-h-[28rem] overflow-auto whitespace-pre-wrap rounded-md bg-zinc-950 p-3 text-xs text-zinc-50">{report}</pre>
+            <MarkdownReport markdown={report} />
           )}
         </Panel>
       )}
@@ -775,6 +781,89 @@ function TablePanel({ title, rows }: { title: string; rows: Array<Record<string,
   );
 }
 
+function MarkdownReport({ markdown }: { markdown: string }) {
+  const blocks = parseMarkdownBlocks(markdown);
+  return (
+    <article className="min-h-[28rem] rounded-md border border-zinc-200 bg-zinc-50 p-5 text-sm text-zinc-800">
+      <div className="space-y-4">
+        {blocks.map((block, index) => {
+          if (block.type === "heading") {
+            if (block.level === 1) {
+              return (
+                <h1 key={index} className="border-b border-zinc-300 pb-3 text-2xl font-semibold text-zinc-950">
+                  {renderInlineMarkdown(block.text)}
+                </h1>
+              );
+            }
+            if (block.level === 2) {
+              return (
+                <h2 key={index} className="pt-2 text-lg font-semibold text-zinc-950">
+                  {renderInlineMarkdown(block.text)}
+                </h2>
+              );
+            }
+            return (
+              <h3 key={index} className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
+                {renderInlineMarkdown(block.text)}
+              </h3>
+            );
+          }
+          if (block.type === "list") {
+            return (
+              <ul key={index} className="space-y-1 pl-5">
+                {block.items.map((item, itemIndex) => (
+                  <li key={itemIndex} className="list-disc leading-6">
+                    {renderInlineMarkdown(item)}
+                  </li>
+                ))}
+              </ul>
+            );
+          }
+          if (block.type === "table") {
+            return <MarkdownTable key={index} rows={block.rows} />;
+          }
+          return (
+            <p key={index} className="leading-6">
+              {renderInlineMarkdown(block.text)}
+            </p>
+          );
+        })}
+      </div>
+    </article>
+  );
+}
+
+function MarkdownTable({ rows }: { rows: string[][] }) {
+  if (rows.length < 2) return null;
+  const [headers, , ...bodyRows] = rows;
+  return (
+    <div className="overflow-auto rounded-md border border-zinc-300 bg-white">
+      <table className="w-full border-collapse text-left text-sm">
+        <thead className="bg-zinc-100">
+          <tr>
+            {headers.map((header, index) => (
+              <th key={index} className="border-b border-zinc-300 px-3 py-2 font-medium text-zinc-700">
+                {renderInlineMarkdown(header)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {bodyRows.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-b border-zinc-200 last:border-b-0">
+              {headers.map((_, cellIndex) => (
+                <td key={cellIndex} className="max-w-96 px-3 py-2 align-top leading-6">
+                  {renderInlineMarkdown(row[cellIndex] || "")}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function InfoTile({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
@@ -856,6 +945,84 @@ function parseTable(text: string) {
     .slice(2)
     .filter((row) => row.some(Boolean))
     .map((row) => Object.fromEntries(headers.map((header, index) => [header, row[index] || ""])));
+}
+
+function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = [];
+  const lines = markdown.split("\n");
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index].trim();
+    if (!line) {
+      index += 1;
+      continue;
+    }
+
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      blocks.push({ type: "heading", level: heading[1].length, text: heading[2] });
+      index += 1;
+      continue;
+    }
+
+    if (line.startsWith("- ")) {
+      const items: string[] = [];
+      while (index < lines.length && lines[index].trim().startsWith("- ")) {
+        items.push(lines[index].trim().slice(2));
+        index += 1;
+      }
+      blocks.push({ type: "list", items });
+      continue;
+    }
+
+    if (line.startsWith("|")) {
+      const rows: string[][] = [];
+      while (index < lines.length && lines[index].trim().startsWith("|")) {
+        rows.push(parseMarkdownTableRow(lines[index]));
+        index += 1;
+      }
+      blocks.push({ type: "table", rows });
+      continue;
+    }
+
+    const paragraph: string[] = [];
+    while (index < lines.length) {
+      const current = lines[index].trim();
+      if (!current || current.startsWith("#") || current.startsWith("- ") || current.startsWith("|")) {
+        break;
+      }
+      paragraph.push(current);
+      index += 1;
+    }
+    blocks.push({ type: "paragraph", text: paragraph.join(" ") });
+  }
+  return blocks;
+}
+
+function parseMarkdownTableRow(line: string) {
+  return line
+    .trim()
+    .split(/(?<!\\)\|/)
+    .slice(1, -1)
+    .map((cell) => cell.trim().replaceAll("\\|", "|"));
+}
+
+function renderInlineMarkdown(text: string) {
+  const nodes: React.ReactNode[] = [];
+  const parts = text.split(/(`[^`]+`)/g);
+  parts.forEach((part, index) => {
+    if (!part) return;
+    if (part.startsWith("`") && part.endsWith("`")) {
+      nodes.push(
+        <code key={index} className="rounded bg-zinc-200 px-1 py-0.5 font-mono text-xs text-zinc-950">
+          {part.slice(1, -1)}
+        </code>,
+      );
+      return;
+    }
+    nodes.push(part);
+  });
+  return nodes;
 }
 
 function latestPendingApprovals(rows: Array<Record<string, string>>) {
