@@ -389,7 +389,9 @@ function IncidentDetail({
   const metadata = record.metadata;
   const canGenerateReport = metadata.status === "resolved" || metadata.status === "closed";
   const reportPath = String(metadata.post_incident_report || "");
+  const hasPostmortemReport = Boolean(reportPath);
   const [activeTab, setActiveTab] = useState<"activity" | "postmortem">("activity");
+  const visibleTab = hasPostmortemReport ? activeTab : "activity";
 
   async function openPostmortemTab() {
     setActiveTab("postmortem");
@@ -419,6 +421,15 @@ function IncidentDetail({
             </p>
           </div>
           <div className="flex gap-2">
+            {!hasPostmortemReport && canGenerateReport && (
+              <Button
+                variant="outline"
+                onClick={generateReport}
+                disabled={isGeneratingReport}
+              >
+                <FileText className="h-4 w-4" /> {isGeneratingReport ? "Generating" : "Generate report"}
+              </Button>
+            )}
             {metadata.status === "closed" || metadata.status === "resolved" ? (
               <Button variant="outline" onClick={onReopen}>Reopen</Button>
             ) : (
@@ -433,26 +444,28 @@ function IncidentDetail({
         </div>
       </Panel>
 
-      <div className="flex rounded-md border border-zinc-300 bg-white p-1">
-        <button
-          onClick={() => setActiveTab("activity")}
-          className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
-            activeTab === "activity" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
-          }`}
-        >
-          Activity
-        </button>
-        <button
-          onClick={() => openPostmortemTab().catch(() => undefined)}
-          className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
-            activeTab === "postmortem" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
-          }`}
-        >
-          Post-mortem
-        </button>
-      </div>
+      {hasPostmortemReport && (
+        <div className="flex rounded-md border border-zinc-300 bg-white p-1">
+          <button
+            onClick={() => setActiveTab("activity")}
+            className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
+              visibleTab === "activity" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+            }`}
+          >
+            Activity
+          </button>
+          <button
+            onClick={() => openPostmortemTab().catch(() => undefined)}
+            className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
+              visibleTab === "postmortem" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+            }`}
+          >
+            Post-mortem
+          </button>
+        </div>
+      )}
 
-      {activeTab === "activity" ? (
+      {visibleTab === "activity" ? (
         <>
           {metadata.status === "detected" && (
             <Panel className="border-sky-300 bg-sky-50">
@@ -537,9 +550,6 @@ function IncidentDetail({
               {reportPath || "No report linked."}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" onClick={onReport} disabled={!reportPath}>
-                <FileText className="h-4 w-4" /> Load report
-              </Button>
               <Button
                 variant="outline"
                 onClick={generateReport}
