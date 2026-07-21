@@ -16,7 +16,8 @@ Scope:
   post-incident sections.
 - Link back from the runbook to the source incident record.
 - Let the web UI generate, review, comment on, approve, refresh, view, and
-  download the runbook from the incident internal detail page.
+  download the runbook from the incident internal detail page and the top-level
+  runbook portal.
 - Treat generated runbooks as candidate KB entries until a human explicitly
   approves them.
 - Generate diffs for refreshes so operators can review, comment on, and approve
@@ -28,8 +29,9 @@ Acceptance criteria:
 
 - The record service provides APIs to support runbook generation from an
   incident. Implement with `POST /incidents/{incident_id}/runbook`.
-- The record service exposes generated runbooks for UI rendering and download.
-  Prefer `GET /runbooks/{runbook_path}` to keep runbook files separate from
+- The record service exposes generated runbooks for UI listing, rendering, and
+  download. Use `GET /runbooks` for the top-level portal list and
+  `GET /runbooks/{runbook_path}` to keep runbook files separate from
   post-mortem reports.
 - Runbook generation is only allowed for `resolved` or `closed` incidents.
   Other incident states return `409` with a useful message.
@@ -43,7 +45,8 @@ Acceptance criteria:
   and `changes_requested`.
 - A runbook is not available for future retrieval until it is approved by a
   human operator. Story 16 owns loading approved runbooks into the orchestrator.
-- The UI supports inline comments on runbook content during review.
+- The UI supports inline comments on runbook content during review, opened from
+  the specific rendered line being reviewed.
 - The UI supports approving a candidate runbook or refreshed diff. Approval
   promotes the reviewed Markdown to the stable runbook path.
 - The UI supports requesting changes on a candidate runbook or refreshed diff
@@ -91,6 +94,11 @@ Acceptance criteria:
   runbook expose `Refresh runbook`, `Review changes`, `Approve`, `Request
   changes`, `View runbook`, and `Download Markdown` as appropriate for the
   runbook review state.
+- The web portal provides a top-level `/runbooks` entry that lists generated
+  runbooks by source incident time and opens `/runbooks/{runbook_path}` for
+  reviewable runbook detail pages.
+- Runbook source incident links use stable web UI routes such as
+  `/incidents/{incident_id}` instead of dead text-only references.
 - Existing Markdown runbooks are rendered in the UI as structured content, not
   as raw Markdown text.
 - Tests cover generation success, stable refresh behavior, incident-state
@@ -157,18 +165,29 @@ Expected implementation files:
 Implemented files:
 
 - `agents/record_service/app.py`: runbook generation, fetch, comment, approve,
-  and request-changes APIs.
+  request-changes, and list APIs.
 - `agents/record_service/models.py`: runbook response, review request, comment,
-  and review-state models.
+  summary, list response, and review-state models.
 - `agents/record_service/storage.py`: runbook Markdown rendering, stable
   runbook storage, pending refresh diffs, review metadata, sidecar comments,
-  approval promotion, and incident record linkage.
+  approval promotion, incident record linkage, and runbook summaries sorted by
+  source incident time.
 - `agents/record_service/README.md`: API and storage contract documentation.
-- `agents/web_ui/src/main.tsx`: runbook tab, generate/refresh controls, inline
-  comments, diff review, approval controls, structured Markdown rendering, and
-  download action.
+- `agents/web_ui/src/main.tsx`: runbook tab, top-level runbook portal,
+  generate/refresh controls, line-level comment popovers, diff review, approval
+  controls, structured Markdown rendering, and download action.
+- `agents/web_ui/src/markdown.ts`: deterministic Markdown block parsing for
+  headings, paragraphs, tables, unordered lists, and ordered lists.
+- `agents/web_ui/src/reportState.ts`: loaded report state retention helper used
+  by the shared Markdown rendering flow.
+- `agents/web_ui/src/routes.ts`: REST-style web portal routes for incidents,
+  reports, and runbooks.
+- `agents/web_ui/test/markdown.test.mjs`: Markdown rendering behavior coverage.
+- `agents/web_ui/test/reportState.test.mjs`: post-mortem refresh state coverage
+  that protects shared report/runbook rendering behavior.
+- `agents/web_ui/test/routes.test.mjs`: REST-style portal route coverage.
 - `tests/test_incident_record_service.py`: runbook API, storage, review state,
-  comment, diff, approval, command rendering, and download coverage.
+  comment, diff, approval, command rendering, listing, and download coverage.
 - `agents/records/README.md`: `generated_runbook` front matter documentation.
 - `agents/records/examples/2026-07-13T12-00-00Z-frontend-service-selector-invalid.md`:
   example record updated with `generated_runbook`.
@@ -188,8 +207,10 @@ Verified locally with the repository `.venv` and bundled Node:
 
 ```sh
 .venv/bin/python -m pytest tests/test_incident_record_service.py
+.venv/bin/python -m pytest
 .venv/bin/python scripts/validate-agent-config.py
 .venv/bin/python scripts/validate-incident-records.py
+/Users/akimotoakira/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node --test test/*.test.mjs
 /Users/akimotoakira/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node node_modules/vite/bin/vite.js build
 ```
 
@@ -205,6 +226,12 @@ Completion notes:
   `storage.generated_runbooks_path`.
 - Approval promotes candidate or pending Markdown to the stable
   `<incident_id>-runbook.md` path.
+- The web portal exposes runbooks as a top-level resource at `/runbooks` and
+  `/runbooks/{runbook_path}` while preserving incident-scoped generation actions.
+- Inline comments are created from per-line popovers in the rendered Markdown
+  view and remain stored as sidecar review comments.
+- Source incident references in generated runbooks link to REST-style web UI
+  incident routes.
 
 Out of scope:
 
