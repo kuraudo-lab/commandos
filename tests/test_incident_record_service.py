@@ -453,6 +453,53 @@ def test_generate_postmortem_writes_report_and_links_record(tmp_path: Path) -> N
     assert report_response.text == payload["markdown"]
 
 
+def test_report_and_runbook_lists_return_generated_entities_by_time(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    first_payload = create_payload()
+    first_response = client.post("/incidents", json=first_payload)
+    assert first_response.status_code == 201
+    first_id = first_response.json()["id"]
+
+    second_payload = create_payload()
+    second_payload["signals"][0]["observed_at"] = "2026-07-14T12:00:00Z"
+    second_payload["incident_type_id"] = "frontend-service-selector-invalid-repeat"
+    second_response = client.post("/incidents", json=second_payload)
+    assert second_response.status_code == 201
+    second_id = second_response.json()["id"]
+
+    for incident_id, closed_at in [
+        (first_id, "2026-07-13T12:30:00Z"),
+        (second_id, "2026-07-14T12:30:00Z"),
+    ]:
+        close_response = client.post(
+            f"/incidents/{incident_id}/close",
+            json={
+                "closed_at": closed_at,
+                "role": "incident_commander",
+                "message": "Closed for generated entity list coverage.",
+            },
+        )
+        assert close_response.status_code == 200
+        assert client.post(f"/incidents/{incident_id}/postmortem").status_code == 200
+        assert client.post(f"/incidents/{incident_id}/runbook").status_code == 200
+
+    reports_response = client.get("/reports")
+    assert reports_response.status_code == 200
+    assert [item["incident_id"] for item in reports_response.json()["reports"]] == [
+        second_id,
+        first_id,
+    ]
+    assert reports_response.json()["reports"][0]["report_path"] == f"{second_id}-postmortem.md"
+
+    runbooks_response = client.get("/runbooks")
+    assert runbooks_response.status_code == 200
+    assert [item["incident_id"] for item in runbooks_response.json()["runbooks"]] == [
+        second_id,
+        first_id,
+    ]
+    assert runbooks_response.json()["runbooks"][0]["runbook_path"] == f"{second_id}-runbook.md"
+
+
 def test_generate_runbook_requires_resolved_or_closed_incident(tmp_path: Path) -> None:
     client = make_client(tmp_path)
     incident_id = create_incident(client)

@@ -13,6 +13,7 @@ import {
 import { commentsForAnchor, parseMarkdownBlocks } from "./markdown";
 import { keepLoadedReportForRecord, type LoadedReport } from "./reportState";
 import {
+  incidentIdFromReportPath,
   incidentIdFromRunbookPath,
   pathForRoute,
   routeFromLocation,
@@ -49,6 +50,14 @@ type IncidentRecord = {
   markdown: string;
 };
 
+type PostmortemReportSummary = {
+  incident_id: string;
+  title: string;
+  report_path: string;
+  created_at: string;
+  closed_at: string | null;
+};
+
 type RunbookComment = {
   id: string;
   anchor: string;
@@ -67,6 +76,16 @@ type RunbookResponse = {
   pending_markdown: string | null;
   diff_markdown: string | null;
   record: IncidentRecord;
+};
+
+type RunbookSummary = {
+  incident_id: string;
+  title: string;
+  runbook_path: string;
+  review_state: "candidate" | "approved" | "changes_requested";
+  pending_path: string | null;
+  created_at: string;
+  generated_at: string;
 };
 
 type ParsedRecord = {
@@ -112,10 +131,20 @@ const api = {
     if (!response.ok) throw new Error(`report failed: ${response.status}`);
     return response.text();
   },
+  async reports(): Promise<{ reports: PostmortemReportSummary[] }> {
+    const response = await fetch("/api/reports");
+    if (!response.ok) throw new Error(`reports failed: ${response.status}`);
+    return response.json();
+  },
   async runbook(path: string): Promise<string> {
     const response = await fetch(`/api/runbooks/${path}`);
     if (!response.ok) throw new Error(`runbook failed: ${response.status}`);
     return response.text();
+  },
+  async runbooks(): Promise<{ runbooks: RunbookSummary[] }> {
+    const response = await fetch("/api/runbooks");
+    if (!response.ok) throw new Error(`runbooks failed: ${response.status}`);
+    return response.json();
   },
   async generatePostmortem(id: string): Promise<{
     incident_id: string;
@@ -174,7 +203,12 @@ function App() {
   const [resource, setResource] = useState<UiRoute["resource"]>(initialRoute.resource);
   const [filter, setFilter] = useState(initialRoute.filter);
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
+  const [reports, setReports] = useState<PostmortemReportSummary[]>([]);
+  const [runbooks, setRunbooks] = useState<RunbookSummary[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(initialRoute.selectedId);
+  const [selectedReportPath, setSelectedReportPath] = useState<string | null>(
+    initialRoute.selectedReportPath,
+  );
   const [selectedRunbookPath, setSelectedRunbookPath] = useState<string | null>(
     initialRoute.selectedRunbookPath,
   );
@@ -193,6 +227,7 @@ function App() {
     setResource(route.resource);
     setFilter(route.filter);
     setSelectedId(route.selectedId);
+    setSelectedReportPath(route.selectedReportPath);
     setSelectedRunbookPath(route.selectedRunbookPath);
     setViewMode(route.viewMode);
     setActiveTab(route.tab);
@@ -203,6 +238,7 @@ function App() {
       resource,
       filter,
       selectedId,
+      selectedReportPath,
       selectedRunbookPath,
       tab: activeTab,
       viewMode,
@@ -216,12 +252,18 @@ function App() {
     setError("");
     const data = await api.list(nextFilter);
     setIncidents(data.incidents);
-    if (resource === "incidents" && !selectedId && data.incidents.length > 0) {
-      navigate({ filter: nextFilter, selectedId: data.incidents[0].id });
-    }
-    if (resource === "incidents" && selectedId && !data.incidents.some((item) => item.id === selectedId)) {
-      navigate({ filter: nextFilter, selectedId: data.incidents[0]?.id ?? null });
-    }
+  }
+
+  async function loadReports() {
+    setError("");
+    const data = await api.reports();
+    setReports(data.reports);
+  }
+
+  async function loadRunbooks() {
+    setError("");
+    const data = await api.runbooks();
+    setRunbooks(data.runbooks);
   }
 
   async function loadRecord(id = selectedId) {
@@ -233,6 +275,23 @@ function App() {
     const data = await api.get(id);
     setRecord(data);
     setReport((current) => keepLoadedReportForRecord(current, data));
+    setRunbook(await loadRunbookFromRecord(data));
+  }
+
+  async function loadSelectedReport(path = selectedReportPath) {
+    if (!path) {
+      setReport(null);
+      return;
+    }
+    setError("");
+    const incidentId = incidentIdFromReportPath(path);
+    if (!incidentId) {
+      throw new Error(`cannot derive source incident from report path: ${path}`);
+    }
+    const [data, markdown] = await Promise.all([api.get(incidentId), api.report(path)]);
+    setRecord(data);
+    setSelectedId(incidentId);
+    setReport({ incidentId, path, markdown });
     setRunbook(await loadRunbookFromRecord(data));
   }
 
@@ -255,15 +314,19 @@ function App() {
 
   useEffect(() => {
     loadList().catch((err: Error) => setError(err.message));
+    loadReports().catch((err: Error) => setError(err.message));
+    loadRunbooks().catch((err: Error) => setError(err.message));
   }, [filter]);
 
   useEffect(() => {
-    if (resource === "runbooks") {
+    if (resource === "reports") {
+      loadSelectedReport().catch((err: Error) => setError(err.message));
+    } else if (resource === "runbooks") {
       loadSelectedRunbook().catch((err: Error) => setError(err.message));
     } else {
       loadRecord().catch((err: Error) => setError(err.message));
     }
-  }, [resource, selectedId, selectedRunbookPath]);
+  }, [resource, selectedId, selectedReportPath, selectedRunbookPath]);
 
   useEffect(() => {
     const onPopState = () => applyRoute(routeFromLocation(window.location.pathname, window.location.search));
@@ -273,7 +336,11 @@ function App() {
 
   async function refreshAll() {
     await loadList();
-    if (resource === "runbooks") {
+    await loadReports();
+    await loadRunbooks();
+    if (resource === "reports") {
+      await loadSelectedReport();
+    } else if (resource === "runbooks") {
       await loadSelectedRunbook();
     } else {
       await loadRecord();
@@ -305,6 +372,33 @@ function App() {
               <p className="text-xs text-zinc-500">React UI backed by record service API</p>
             </div>
           </div>
+          <nav className="flex rounded-md border border-zinc-300 bg-white p-1">
+            {[
+              { key: "incidents", label: "Incidents" },
+              { key: "reports", label: "Post-mortem reports" },
+              { key: "runbooks", label: "Runbooks" },
+            ].map((item) => (
+              <button
+                key={item.key}
+                onClick={() =>
+                  navigate({
+                    resource: item.key as UiRoute["resource"],
+                    filter: "all",
+                    selectedId: null,
+                    selectedReportPath: null,
+                    selectedRunbookPath: null,
+                    tab: item.key === "reports" ? "postmortem" : item.key === "runbooks" ? "runbook" : "activity",
+                    viewMode: "internal",
+                  })
+                }
+                className={`rounded px-3 py-1.5 text-sm font-medium ${
+                  resource === item.key ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
           <div className="flex items-center gap-2">
             <div className="mr-2 flex rounded-md border border-zinc-300 bg-white p-1">
               {(["internal", "public"] as const).map((mode) => (
@@ -313,6 +407,7 @@ function App() {
                   onClick={() =>
                     navigate({
                       resource: "incidents",
+                      selectedReportPath: null,
                       selectedRunbookPath: null,
                       viewMode: mode,
                       tab: "activity",
@@ -357,57 +452,71 @@ function App() {
 
       <main className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 px-5 py-4 lg:grid-cols-[420px_1fr]">
         <aside className="min-h-[calc(100vh-92px)] border-r border-zinc-300 pr-4">
-          <div className="mb-3 flex rounded-md border border-zinc-300 bg-white p-1">
-            {["active", "closed", "all"].map((item) => (
-              <button
-                key={item}
-                onClick={() => navigate({ filter: item })}
-                className={`flex-1 rounded px-3 py-2 text-sm capitalize ${
-                  filter === item ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
-                }`}
-              >
-                {item}
-              </button>
-            ))}
-          </div>
-          <div className="space-y-2">
-            {incidents.map((incident) => (
-              <button
-                key={incident.id}
-                onClick={() =>
+          {resource === "incidents" && (
+            <>
+              <div className="mb-3 flex rounded-md border border-zinc-300 bg-white p-1">
+                {["active", "closed", "all"].map((item) => (
+                  <button
+                    key={item}
+                    onClick={() => navigate({ filter: item, selectedId: null })}
+                    className={`flex-1 rounded px-3 py-2 text-sm capitalize ${
+                      filter === item ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                    }`}
+                  >
+                    {item}
+                  </button>
+                ))}
+              </div>
+              <IncidentList
+                incidents={incidents}
+                selectedId={selectedId}
+                onIncident={(incidentId) =>
                   navigate({
                     resource: "incidents",
-                    selectedId: incident.id,
+                    selectedId: incidentId,
+                    selectedReportPath: null,
                     selectedRunbookPath: null,
                     tab: "activity",
                     viewMode: "internal",
                   })
                 }
-                className={`w-full rounded-md border p-3 text-left ${
-                  resource === "incidents" && selectedId === incident.id
-                    ? "border-zinc-950 bg-white shadow-sm"
-                    : "border-zinc-300 bg-white hover:border-zinc-500"
-                }`}
-              >
-                <div className="mb-2 flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold">{incident.title}</div>
-                    <div className="mt-1 text-xs text-zinc-500">{incident.affected_service}</div>
-                  </div>
-                  <StatusBadge status={incident.status} />
-                </div>
-                <div className="flex items-center justify-between text-xs text-zinc-500">
-                  <span>{incident.severity}</span>
-                  <span>{formatTime(incident.created_at)}</span>
-                </div>
-              </button>
-            ))}
-            {incidents.length === 0 && (
-              <div className="rounded-md border border-dashed border-zinc-300 bg-white p-4 text-sm text-zinc-500">
-                No incidents in this filter.
-              </div>
-            )}
-          </div>
+              />
+            </>
+          )}
+          {resource === "reports" && (
+            <ReportList
+              reports={reports}
+              selectedReportPath={selectedReportPath}
+              onReport={(summary) =>
+                navigate({
+                  resource: "reports",
+                  filter: "all",
+                  selectedId: summary.incident_id,
+                  selectedReportPath: summary.report_path,
+                  selectedRunbookPath: null,
+                  tab: "postmortem",
+                  viewMode: "internal",
+                })
+              }
+            />
+          )}
+          {resource === "runbooks" && (
+            <RunbookList
+              runbooks={runbooks}
+              selectedRunbookPath={selectedRunbookPath}
+              onRunbook={(summary) =>
+                navigate({
+                  resource: "runbooks",
+                  filter: "all",
+                  selectedId: summary.incident_id,
+                  selectedReportPath: null,
+                  selectedRunbookPath: summary.runbook_path,
+                  tab: "runbook",
+                  viewMode: "internal",
+                })
+              }
+            />
+          )}
         </aside>
 
         <section className="min-w-0">
@@ -416,7 +525,28 @@ function App() {
               {error}
             </div>
           )}
-          {resource === "runbooks" ? (
+          {resource === "reports" ? (
+            selectedReportPath ? (
+              <ReportResourcePage
+                record={record}
+                report={report}
+                reportPath={selectedReportPath}
+              />
+            ) : (
+              <ReportsIndex reports={reports} onReport={(summary) =>
+                navigate({
+                  resource: "reports",
+                  filter: "all",
+                  selectedId: summary.incident_id,
+                  selectedReportPath: summary.report_path,
+                  selectedRunbookPath: null,
+                  tab: "postmortem",
+                  viewMode: "internal",
+                })
+              } />
+            )
+          ) : resource === "runbooks" ? (
+            selectedRunbookPath ? (
             <RunbookResourcePage
               record={record}
               runbook={runbook}
@@ -437,12 +567,14 @@ function App() {
                       resource: "runbooks",
                       filter,
                       selectedId: record.id,
+                      selectedReportPath: null,
                       selectedRunbookPath: generated.runbook_path,
                       tab: "runbook",
                       viewMode: "internal",
                     }),
                   );
                   await loadList();
+                  await loadRunbooks();
                 } finally {
                   setGeneratingRunbook(false);
                 }
@@ -464,6 +596,7 @@ function App() {
                 setRecord(updated.record);
                 setRunbook(updated);
                 await loadList();
+                await loadRunbooks();
               }}
               onRequestChanges={async () => {
                 if (!record) return;
@@ -471,8 +604,22 @@ function App() {
                 setRecord(updated.record);
                 setRunbook(updated);
                 await loadList();
+                await loadRunbooks();
               }}
             />
+            ) : (
+              <RunbooksIndex runbooks={runbooks} onRunbook={(summary) =>
+                navigate({
+                  resource: "runbooks",
+                  filter: "all",
+                  selectedId: summary.incident_id,
+                  selectedReportPath: null,
+                  selectedRunbookPath: summary.runbook_path,
+                  tab: "runbook",
+                  viewMode: "internal",
+                })
+              } />
+            )
           ) : record ? (
             viewMode === "public" ? (
               <PublicStatusPage record={record} parsed={parsed} />
@@ -490,6 +637,7 @@ function App() {
                   navigate({
                     resource: "incidents",
                     selectedId: record.id,
+                    selectedReportPath: null,
                     selectedRunbookPath: null,
                     tab,
                     viewMode: "internal",
@@ -499,6 +647,7 @@ function App() {
                   navigate({
                     resource: "runbooks",
                     selectedId: record.id,
+                    selectedReportPath: null,
                     selectedRunbookPath: path,
                     tab: "runbook",
                     viewMode: "internal",
@@ -517,11 +666,13 @@ function App() {
                     navigate({
                       resource: "incidents",
                       selectedId: record.id,
+                      selectedReportPath: null,
                       selectedRunbookPath: null,
                       tab: "postmortem",
                       viewMode: "internal",
                     });
                     await loadList();
+                    await loadReports();
                   } finally {
                     setGeneratingReport(false);
                   }
@@ -544,11 +695,13 @@ function App() {
                     navigate({
                       resource: "runbooks",
                       selectedId: record.id,
+                      selectedReportPath: null,
                       selectedRunbookPath: generated.runbook_path,
                       tab: "runbook",
                       viewMode: "internal",
                     });
                     await loadList();
+                    await loadRunbooks();
                   } finally {
                     setGeneratingRunbook(false);
                   }
@@ -571,12 +724,14 @@ function App() {
                   setRecord(updated.record);
                   setRunbook(updated);
                   await loadList();
+                  await loadRunbooks();
                 }}
                 onRequestRunbookChanges={async () => {
                   const updated = await api.requestRunbookChanges(record.id);
                   setRecord(updated.record);
                   setRunbook(updated);
                   await loadList();
+                  await loadRunbooks();
                 }}
                 onApproval={async (decision) => {
                   const pending = pendingApprovals[0];
@@ -624,9 +779,19 @@ function App() {
               />
             )
           ) : (
-            <div className="rounded-md border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
-              Select or create an incident.
-            </div>
+            <IncidentsIndex
+              incidents={incidents}
+              onIncident={(incidentId) =>
+                navigate({
+                  resource: "incidents",
+                  selectedId: incidentId,
+                  selectedReportPath: null,
+                  selectedRunbookPath: null,
+                  tab: "activity",
+                  viewMode: "internal",
+                })
+              }
+            />
           )}
         </section>
       </main>
@@ -642,6 +807,7 @@ function App() {
               resource: "incidents",
               filter: "all",
               selectedId: created.id,
+              selectedReportPath: null,
               selectedRunbookPath: null,
               tab: "activity",
               viewMode: "internal",
@@ -934,6 +1100,253 @@ function IncidentDetail({
           onApprove={onApproveRunbook}
           onRequestChanges={onRequestRunbookChanges}
         />
+      )}
+    </div>
+  );
+}
+
+function IncidentList({
+  incidents,
+  selectedId,
+  onIncident,
+}: {
+  incidents: IncidentSummary[];
+  selectedId: string | null;
+  onIncident: (incidentId: string) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {incidents.map((incident) => (
+        <button
+          key={incident.id}
+          onClick={() => onIncident(incident.id)}
+          className={`w-full rounded-md border p-3 text-left ${
+            selectedId === incident.id
+              ? "border-zinc-950 bg-white shadow-sm"
+              : "border-zinc-300 bg-white hover:border-zinc-500"
+          }`}
+        >
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold">{incident.title}</div>
+              <div className="mt-1 text-xs text-zinc-500">{incident.affected_service}</div>
+            </div>
+            <StatusBadge status={incident.status} />
+          </div>
+          <div className="flex items-center justify-between text-xs text-zinc-500">
+            <span>{incident.severity}</span>
+            <span>{formatTime(incident.created_at)}</span>
+          </div>
+        </button>
+      ))}
+      {incidents.length === 0 && <EmptyList label="No incidents in this filter." />}
+    </div>
+  );
+}
+
+function ReportList({
+  reports,
+  selectedReportPath,
+  onReport,
+}: {
+  reports: PostmortemReportSummary[];
+  selectedReportPath: string | null;
+  onReport: (summary: PostmortemReportSummary) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {reports.map((report) => (
+        <button
+          key={report.report_path}
+          onClick={() => onReport(report)}
+          className={`w-full rounded-md border p-3 text-left ${
+            selectedReportPath === report.report_path
+              ? "border-zinc-950 bg-white shadow-sm"
+              : "border-zinc-300 bg-white hover:border-zinc-500"
+          }`}
+        >
+          <div className="truncate text-sm font-semibold">{report.title}</div>
+          <div className="mt-1 truncate text-xs text-zinc-500">{report.report_path}</div>
+          <div className="mt-2 text-xs text-zinc-500">{formatTime(report.created_at)}</div>
+        </button>
+      ))}
+      {reports.length === 0 && <EmptyList label="No post-mortem reports generated." />}
+    </div>
+  );
+}
+
+function RunbookList({
+  runbooks,
+  selectedRunbookPath,
+  onRunbook,
+}: {
+  runbooks: RunbookSummary[];
+  selectedRunbookPath: string | null;
+  onRunbook: (summary: RunbookSummary) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      {runbooks.map((runbook) => (
+        <button
+          key={runbook.runbook_path}
+          onClick={() => onRunbook(runbook)}
+          className={`w-full rounded-md border p-3 text-left ${
+            selectedRunbookPath === runbook.runbook_path
+              ? "border-zinc-950 bg-white shadow-sm"
+              : "border-zinc-300 bg-white hover:border-zinc-500"
+          }`}
+        >
+          <div className="mb-2 flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <div className="truncate text-sm font-semibold">{runbook.title}</div>
+              <div className="mt-1 truncate text-xs text-zinc-500">{runbook.runbook_path}</div>
+            </div>
+            <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">
+              {runbook.review_state}
+            </span>
+          </div>
+          <div className="text-xs text-zinc-500">{formatTime(runbook.created_at)}</div>
+        </button>
+      ))}
+      {runbooks.length === 0 && <EmptyList label="No runbooks generated." />}
+    </div>
+  );
+}
+
+function IncidentsIndex({
+  incidents,
+  onIncident,
+}: {
+  incidents: IncidentSummary[];
+  onIncident: (incidentId: string) => void;
+}) {
+  return (
+    <Panel title="Incidents">
+      <div className="grid gap-2">
+        {incidents.map((incident) => (
+          <button
+            key={incident.id}
+            onClick={() => onIncident(incident.id)}
+            className="grid gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left hover:border-zinc-500"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">{incident.title}</span>
+              <StatusBadge status={incident.status} />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-zinc-500">
+              <span>{incident.affected_service}</span>
+              <span>{incident.severity}</span>
+              <span>{formatTime(incident.created_at)}</span>
+            </div>
+          </button>
+        ))}
+        {incidents.length === 0 && <EmptyList label="No incidents in this filter." />}
+      </div>
+    </Panel>
+  );
+}
+
+function ReportsIndex({
+  reports,
+  onReport,
+}: {
+  reports: PostmortemReportSummary[];
+  onReport: (summary: PostmortemReportSummary) => void;
+}) {
+  return (
+    <Panel title="Post-mortem reports">
+      <div className="grid gap-2">
+        {reports.map((report) => (
+          <button
+            key={report.report_path}
+            onClick={() => onReport(report)}
+            className="grid gap-1 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left hover:border-zinc-500"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">{report.title}</span>
+              <span className="text-xs text-zinc-500">{formatTime(report.created_at)}</span>
+            </div>
+            <span className="text-sm text-zinc-500">{report.report_path}</span>
+          </button>
+        ))}
+        {reports.length === 0 && <EmptyList label="No post-mortem reports generated." />}
+      </div>
+    </Panel>
+  );
+}
+
+function RunbooksIndex({
+  runbooks,
+  onRunbook,
+}: {
+  runbooks: RunbookSummary[];
+  onRunbook: (summary: RunbookSummary) => void;
+}) {
+  return (
+    <Panel title="Runbooks">
+      <div className="grid gap-2">
+        {runbooks.map((runbook) => (
+          <button
+            key={runbook.runbook_path}
+            onClick={() => onRunbook(runbook)}
+            className="grid gap-1 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left hover:border-zinc-500"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">{runbook.title}</span>
+              <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">
+                {runbook.review_state}
+              </span>
+            </div>
+            <span className="text-sm text-zinc-500">{runbook.runbook_path}</span>
+            <span className="text-xs text-zinc-500">{formatTime(runbook.created_at)}</span>
+          </button>
+        ))}
+        {runbooks.length === 0 && <EmptyList label="No runbooks generated." />}
+      </div>
+    </Panel>
+  );
+}
+
+function ReportResourcePage({
+  record,
+  report,
+  reportPath,
+}: {
+  record: IncidentRecord | null;
+  report: LoadedReport | null;
+  reportPath: string | null;
+}) {
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="mb-2 text-sm font-medium text-zinc-500">Post-mortem report</div>
+            <h2 className="break-words text-xl font-semibold">{reportPath || "Report"}</h2>
+            {record && (
+              <p className="mt-1 text-sm text-zinc-500">
+                Source incident{" "}
+                <a className="font-medium text-zinc-950 underline" href={`/incidents/${record.id}`}>
+                  {record.id}
+                </a>
+              </p>
+            )}
+          </div>
+          {reportPath && (
+            <a
+              className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
+              href={`/api/reports/${reportPath}`}
+              download
+            >
+              <Download className="h-4 w-4" /> Download Markdown
+            </a>
+          )}
+        </div>
+      </Panel>
+      {report?.markdown ? (
+        <MarkdownReport markdown={report.markdown} />
+      ) : (
+        <EmptyList label="Report not loaded." />
       )}
     </div>
   );
@@ -1287,6 +1700,14 @@ function Panel({ title, children, className = "" }: { title?: string; children: 
       {title && <h3 className="mb-3 text-sm font-semibold uppercase tracking-wide text-zinc-500">{title}</h3>}
       {children}
     </section>
+  );
+}
+
+function EmptyList({ label }: { label: string }) {
+  return (
+    <div className="rounded-md border border-dashed border-zinc-300 bg-white p-4 text-sm text-zinc-500">
+      {label}
+    </div>
   );
 }
 

@@ -20,6 +20,8 @@ from agents.record_service.models import (
     EvidenceAppendRequest,
     IncidentRecord,
     IncidentSummary,
+    PostmortemReportSummary,
+    RunbookSummary,
     RunbookComment,
     StatusUpdateAppendRequest,
     TimelineAppendRequest,
@@ -176,10 +178,8 @@ class MarkdownRecordStore:
         )
 
     def list(self, status: str = "active") -> list[IncidentSummary]:
-        self.records_dir.mkdir(parents=True, exist_ok=True)
         summaries: list[IncidentSummary] = []
-        for path in sorted(self.records_dir.glob("*.md")):
-            record = self.get(path.stem)
+        for record in self._records_by_created_at_desc():
             metadata = record.metadata
             if status == "active" and metadata.get("status") in CLOSED_STATUSES:
                 continue
@@ -197,6 +197,49 @@ class MarkdownRecordStore:
                 )
             )
         return summaries
+
+    def list_reports(self) -> list[PostmortemReportSummary]:
+        reports: list[PostmortemReportSummary] = []
+        for record in self._records_by_created_at_desc():
+            metadata = record.metadata
+            report_path = metadata.get("post_incident_report")
+            if not report_path:
+                continue
+            reports.append(
+                PostmortemReportSummary(
+                    incident_id=record.id,
+                    title=metadata["title"],
+                    report_path=report_path,
+                    created_at=metadata["created_at"],
+                    closed_at=metadata.get("closed_at"),
+                )
+            )
+        return reports
+
+    def list_runbooks(self) -> list[RunbookSummary]:
+        runbooks: list[RunbookSummary] = []
+        for record in self._records_by_created_at_desc():
+            metadata = record.metadata
+            runbook = metadata.get("generated_runbook")
+            if not isinstance(runbook, dict) or not runbook.get("path"):
+                continue
+            runbooks.append(
+                RunbookSummary(
+                    incident_id=record.id,
+                    title=metadata["title"],
+                    runbook_path=runbook["path"],
+                    review_state=runbook.get("review_state") or "candidate",
+                    pending_path=runbook.get("pending_path"),
+                    created_at=metadata["created_at"],
+                    generated_at=runbook.get("generated_at") or metadata["created_at"],
+                )
+            )
+        return runbooks
+
+    def _records_by_created_at_desc(self) -> list[IncidentRecord]:
+        self.records_dir.mkdir(parents=True, exist_ok=True)
+        records = [self.get(path.stem) for path in sorted(self.records_dir.glob("*.md"))]
+        return sorted(records, key=lambda record: record.metadata.get("created_at", ""), reverse=True)
 
     def update(self, incident_id: str, request: UpdateIncidentRequest) -> IncidentRecord:
         with self._lock_for(incident_id):

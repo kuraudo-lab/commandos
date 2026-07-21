@@ -29,7 +29,10 @@ Technology:
 
 Current UI scope:
 
-- Lists active, closed, and all incidents.
+- Provides top-level portal routes for incidents, post-mortem reports, and
+  runbooks.
+- Lists incidents, generated reports, and generated runbooks by source incident
+  time.
 - Shows incident detail, timeline, assignments, decisions, actions, approvals,
   evidence, communications, and linked reports.
 - Highlights pending approvals and can append approve/reject decisions.

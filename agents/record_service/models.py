@@ -137,6 +137,18 @@ class IncidentListResponse(BaseModel):
     incidents: list[IncidentSummary]
 
 
+class PostmortemReportSummary(BaseModel):
+    incident_id: str
+    title: str
+    report_path: str
+    created_at: Timestamp
+    closed_at: Timestamp | None
+
+
+class PostmortemReportListResponse(BaseModel):
+    reports: list[PostmortemReportSummary]
+
+
 class AppendResponse(BaseModel):
     incident_id: str
     section: str
@@ -184,6 +196,20 @@ class RunbookResponse(BaseModel):
     pending_markdown: str | None = None
     diff_markdown: str | None = None
     record: IncidentRecord
+
+
+class RunbookSummary(BaseModel):
+    incident_id: str
+    title: str
+    runbook_path: str
+    review_state: RunbookReviewState
+    pending_path: str | None = None
+    created_at: Timestamp
+    generated_at: Timestamp
+
+
+class RunbookListResponse(BaseModel):
+    runbooks: list[RunbookSummary]
 
 
 IncidentListStatus = Literal["active", "closed", "all"]

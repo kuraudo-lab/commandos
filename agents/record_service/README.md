@@ -44,6 +44,7 @@ Core APIs:
 - `POST /incidents/{incident_id}/postmortem`: generate or refresh a Markdown
   post-mortem report for a resolved or closed incident, store it under
   `storage.postmortem_reports_path`, and link it from the incident record.
+- `GET /reports`: list generated post-incident reports by source incident time.
 - `GET /reports/{report_path}`: fetch a generated post-incident report.
 - `POST /incidents/{incident_id}/runbook`: generate a candidate Markdown
   runbook for a resolved or closed incident, or create a pending refresh diff
@@ -59,6 +60,7 @@ Core APIs:
   content.
 - `GET /runbooks/{runbook_path}`: fetch a generated runbook from
   `storage.generated_runbooks_path`.
+- `GET /runbooks`: list generated runbooks by source incident time.
 
 The operator UI is a separate service under `agents/web_ui`. `make serve local`
 starts both the record API and the UI for local demos.
