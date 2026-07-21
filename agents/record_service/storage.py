@@ -3,8 +3,9 @@ from __future__ import annotations
 import re
 import threading
 from dataclasses import dataclass
+from difflib import unified_diff
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import yaml
 
@@ -19,6 +20,7 @@ from agents.record_service.models import (
     EvidenceAppendRequest,
     IncidentRecord,
     IncidentSummary,
+    RunbookComment,
     StatusUpdateAppendRequest,
     TimelineAppendRequest,
     UpdateIncidentRequest,
@@ -68,9 +70,31 @@ class UpdateHook(Protocol):
         """Run after a record is durably written."""
 
 
+class RunbookGenerator(Protocol):
+    def synthesize(self, metadata: dict, body: str) -> dict[str, Any]:
+        """Return structured runbook content synthesized from an incident record."""
+
+
 class NoopUpdateHook:
     def after_write(self, record_id: str, path: Path) -> None:
         return None
+
+
+class DeterministicRunbookGenerator:
+    def synthesize(self, metadata: dict, body: str) -> dict[str, Any]:
+        decisions = parse_markdown_table(extract_section(body, "Decisions"))
+        actions = parse_markdown_table(extract_section(body, "Actions"))
+        approvals = parse_markdown_table(extract_section(body, "Approvals"))
+        evidence = parse_markdown_table(extract_section(body, "Evidence"))
+        timeline = parse_timeline_entries(extract_section(body, "Timeline"))
+        approved_verified_actions = filter_approved_verified_actions(actions, approvals)
+        return {
+            "summary": choose_runbook_summary(metadata, body, decisions, evidence),
+            "diagnosis_steps": choose_diagnosis_steps(timeline, evidence),
+            "recovery_steps": choose_recovery_steps(approved_verified_actions),
+            "verification_steps": choose_verification_steps(approved_verified_actions, evidence),
+            "commands": choose_command_examples(approved_verified_actions),
+        }
 
 
 @dataclass(frozen=True)
@@ -79,15 +103,31 @@ class SectionAppend:
     line: str
 
 
+@dataclass(frozen=True)
+class RunbookPayload:
+    runbook_path: str
+    markdown: str
+    review_state: str
+    comments: list[RunbookComment]
+    pending_path: str | None
+    pending_markdown: str | None
+    diff_markdown: str | None
+    record: IncidentRecord
+
+
 class MarkdownRecordStore:
     def __init__(
         self,
         records_dir: Path,
         reports_dir: Path | None = None,
+        runbooks_dir: Path | None = None,
+        runbook_generator: RunbookGenerator | None = None,
         update_hook: UpdateHook | None = None,
     ) -> None:
         self.records_dir = records_dir
         self.reports_dir = reports_dir or records_dir.parent / "reports"
+        self.runbooks_dir = runbooks_dir or records_dir.parent / "runbooks"
+        self.runbook_generator = runbook_generator or DeterministicRunbookGenerator()
         self.update_hook = update_hook or NoopUpdateHook()
         self._locks_guard = threading.Lock()
         self._locks: dict[str, threading.RLock] = {}
@@ -116,6 +156,7 @@ class MarkdownRecordStore:
                 "signals": [signal.model_dump(exclude_none=True) for signal in request.signals],
                 "resources": [resource.model_dump() for resource in request.resources],
                 "post_incident_report": None,
+                "generated_runbook": None,
             }
             markdown = render_new_record(metadata, request.summary, request.current_status)
             self._write(path, markdown, incident_id)
@@ -178,11 +219,7 @@ class MarkdownRecordStore:
             metadata["closed_at"] = request.closed_at
             if request.post_incident_report is not None:
                 metadata["post_incident_report"] = request.post_incident_report
-                body = replace_section_body(
-                    body,
-                    "Post-Incident Report",
-                    f"- Report: `{request.post_incident_report}`",
-                )
+                body = replace_section_body(body, "Post-Incident Report", render_post_incident_links(metadata))
             body = append_to_section(
                 body,
                 SectionAppend(
@@ -384,6 +421,12 @@ class MarkdownRecordStore:
             raise RecordNotFoundError(report_path)
         return path.read_text(encoding="utf-8")
 
+    def get_runbook(self, runbook_path: str) -> str:
+        path = self._runbook_path(runbook_path)
+        if not path.exists():
+            raise RecordNotFoundError(runbook_path)
+        return path.read_text(encoding="utf-8")
+
     def generate_postmortem(self, incident_id: str) -> tuple[str, str, IncidentRecord]:
         with self._lock_for(incident_id):
             metadata, body = self._read_parts(incident_id)
@@ -399,10 +442,209 @@ class MarkdownRecordStore:
             body = replace_section_body(
                 body,
                 "Post-Incident Report",
-                f"- Report: `{report_path}`",
+                render_post_incident_links(metadata),
             )
             self._write_parts(incident_id, metadata, body)
         return report_path, report_markdown, self.get(incident_id)
+
+    def get_runbook_payload(self, incident_id: str) -> RunbookPayload:
+        with self._lock_for(incident_id):
+            metadata, _ = self._read_parts(incident_id)
+            info = self._require_runbook_info(metadata, incident_id)
+            runbook_path = info["path"]
+            pending_path = info.get("pending_path")
+            markdown = self.get_runbook(runbook_path)
+            pending_markdown = self.get_runbook(pending_path) if pending_path else None
+            diff_markdown = (
+                render_markdown_diff(runbook_path, pending_path, markdown, pending_markdown)
+                if pending_path and pending_markdown
+                else None
+            )
+            return RunbookPayload(
+                runbook_path=runbook_path,
+                markdown=markdown,
+                review_state=info.get("review_state") or "candidate",
+                comments=self._read_runbook_comments(incident_id),
+                pending_path=pending_path,
+                pending_markdown=pending_markdown,
+                diff_markdown=diff_markdown,
+                record=self.get(incident_id),
+            )
+
+    def generate_runbook(self, incident_id: str) -> RunbookPayload:
+        with self._lock_for(incident_id):
+            metadata, body = self._read_parts(incident_id)
+            if metadata.get("status") not in CLOSED_STATUSES:
+                raise InvalidIncidentTransitionError(
+                    f"cannot generate runbook for incident {incident_id} "
+                    f"with status {metadata.get('status')}"
+                )
+            runbook_path = f"{incident_id}-runbook.md"
+            generated_at = runbook_timestamp(metadata)
+            generated_markdown = render_runbook(
+                metadata,
+                body,
+                self._synthesize_runbook(metadata, body),
+                generated_at,
+            )
+            existing = metadata.get("generated_runbook") or {}
+            has_existing_runbook = bool(existing.get("path")) and self._runbook_path(runbook_path).exists()
+            current_state = existing.get("review_state") or "candidate"
+            comments = self._read_runbook_comments(incident_id)
+            pending_path = None
+            pending_markdown = None
+            diff_markdown = None
+            if has_existing_runbook:
+                current_markdown = self.get_runbook(runbook_path)
+                pending_path = f"{incident_id}-runbook.pending.md"
+                pending_markdown = generated_markdown
+                diff_markdown = render_markdown_diff(runbook_path, pending_path, current_markdown, pending_markdown)
+                self._write_runbook(pending_path, pending_markdown)
+                metadata["generated_runbook"] = {
+                    **existing,
+                    "path": runbook_path,
+                    "review_state": current_state,
+                    "pending_path": pending_path,
+                    "pending_generated_at": generated_at,
+                }
+                markdown = current_markdown
+                review_state = current_state
+            else:
+                self._write_runbook(runbook_path, generated_markdown)
+                metadata["generated_runbook"] = {
+                    "path": runbook_path,
+                    "generated_at": generated_at,
+                    "review_state": "candidate",
+                    "approved_at": None,
+                    "pending_path": None,
+                    "pending_generated_at": None,
+                }
+                markdown = generated_markdown
+                review_state = "candidate"
+            body = replace_section_body(body, "Post-Incident Report", render_post_incident_links(metadata))
+            self._write_parts(incident_id, metadata, body)
+        return RunbookPayload(
+            runbook_path=runbook_path,
+            markdown=markdown,
+            review_state=review_state,
+            comments=comments,
+            pending_path=pending_path,
+            pending_markdown=pending_markdown,
+            diff_markdown=diff_markdown,
+            record=self.get(incident_id),
+        )
+
+    def approve_runbook(
+        self, incident_id: str, reviewed_at: str, reviewer: str, notes: str
+    ) -> RunbookPayload:
+        with self._lock_for(incident_id):
+            metadata, body = self._read_parts(incident_id)
+            info = self._require_runbook_info(metadata, incident_id)
+            runbook_path = info["path"]
+            pending_path = info.get("pending_path")
+            if pending_path:
+                markdown = self.get_runbook(pending_path)
+                self._write_runbook(runbook_path, markdown)
+                self._delete_runbook_if_exists(pending_path)
+            else:
+                markdown = self.get_runbook(runbook_path)
+            metadata["generated_runbook"] = {
+                **info,
+                "review_state": "approved",
+                "approved_at": reviewed_at,
+                "approved_by": reviewer,
+                "approval_notes": notes,
+                "pending_path": None,
+                "pending_generated_at": None,
+            }
+            body = replace_section_body(body, "Post-Incident Report", render_post_incident_links(metadata))
+            self._write_parts(incident_id, metadata, body)
+        return RunbookPayload(
+            runbook_path=runbook_path,
+            markdown=markdown,
+            review_state="approved",
+            comments=self._read_runbook_comments(incident_id),
+            pending_path=None,
+            pending_markdown=None,
+            diff_markdown=None,
+            record=self.get(incident_id),
+        )
+
+    def request_runbook_changes(
+        self, incident_id: str, reviewed_at: str, reviewer: str, notes: str
+    ) -> RunbookPayload:
+        with self._lock_for(incident_id):
+            metadata, body = self._read_parts(incident_id)
+            info = self._require_runbook_info(metadata, incident_id)
+            runbook_path = info["path"]
+            pending_path = info.get("pending_path")
+            pending_markdown = self.get_runbook(pending_path) if pending_path else None
+            markdown = self.get_runbook(runbook_path)
+            diff_markdown = (
+                render_markdown_diff(runbook_path, pending_path, markdown, pending_markdown)
+                if pending_path and pending_markdown
+                else None
+            )
+            metadata["generated_runbook"] = {
+                **info,
+                "review_state": "changes_requested",
+                "changes_requested_at": reviewed_at,
+                "changes_requested_by": reviewer,
+                "changes_requested_notes": notes,
+            }
+            body = replace_section_body(body, "Post-Incident Report", render_post_incident_links(metadata))
+            self._write_parts(incident_id, metadata, body)
+        return RunbookPayload(
+            runbook_path=runbook_path,
+            markdown=markdown,
+            review_state="changes_requested",
+            comments=self._read_runbook_comments(incident_id),
+            pending_path=pending_path,
+            pending_markdown=pending_markdown,
+            diff_markdown=diff_markdown,
+            record=self.get(incident_id),
+        )
+
+    def add_runbook_comment(
+        self,
+        incident_id: str,
+        anchor: str,
+        text: str,
+        author: str,
+        created_at: str,
+    ) -> RunbookPayload:
+        with self._lock_for(incident_id):
+            metadata, _ = self._read_parts(incident_id)
+            info = self._require_runbook_info(metadata, incident_id)
+            comments = self._read_runbook_comments(incident_id)
+            comment = RunbookComment(
+                id=f"c{len(comments) + 1:03d}",
+                anchor=anchor,
+                text=text,
+                author=author,
+                created_at=created_at,
+            )
+            comments.append(comment)
+            self._write_runbook_comments(incident_id, comments)
+            runbook_path = info["path"]
+            pending_path = info.get("pending_path")
+            markdown = self.get_runbook(runbook_path)
+            pending_markdown = self.get_runbook(pending_path) if pending_path else None
+            diff_markdown = (
+                render_markdown_diff(runbook_path, pending_path, markdown, pending_markdown)
+                if pending_path and pending_markdown
+                else None
+            )
+        return RunbookPayload(
+            runbook_path=runbook_path,
+            markdown=markdown,
+            review_state=info.get("review_state") or "candidate",
+            comments=comments,
+            pending_path=pending_path,
+            pending_markdown=pending_markdown,
+            diff_markdown=diff_markdown,
+            record=self.get(incident_id),
+        )
 
     def _append(self, incident_id: str, append: SectionAppend) -> IncidentRecord:
         with self._lock_for(incident_id):
@@ -446,6 +688,62 @@ class MarkdownRecordStore:
         temporary_path = path.with_suffix(path.suffix + ".tmp")
         temporary_path.write_text(markdown, encoding="utf-8")
         temporary_path.replace(path)
+
+    def _synthesize_runbook(self, metadata: dict, body: str) -> dict[str, Any]:
+        try:
+            return self.runbook_generator.synthesize(metadata, body)
+        except Exception:
+            return DeterministicRunbookGenerator().synthesize(metadata, body)
+
+    def _runbook_path(self, runbook_path: str | None) -> Path:
+        if not runbook_path:
+            raise InvalidRecordIdError("")
+        path = (self.runbooks_dir / runbook_path).resolve()
+        if not path.is_relative_to(self.runbooks_dir.resolve()):
+            raise InvalidRecordIdError(runbook_path)
+        return path
+
+    def _write_runbook(self, runbook_path: str, markdown: str) -> None:
+        path = self._runbook_path(runbook_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_suffix(path.suffix + ".tmp")
+        temporary_path.write_text(markdown, encoding="utf-8")
+        temporary_path.replace(path)
+
+    def _delete_runbook_if_exists(self, runbook_path: str) -> None:
+        path = self._runbook_path(runbook_path)
+        if path.exists():
+            path.unlink()
+
+    def _comments_path(self, incident_id: str) -> Path:
+        self._path_for(incident_id)
+        return self.runbooks_dir / f"{incident_id}-runbook.comments.yaml"
+
+    def _read_runbook_comments(self, incident_id: str) -> list[RunbookComment]:
+        path = self._comments_path(incident_id)
+        if not path.exists():
+            return []
+        raw_comments = yaml.safe_load(path.read_text(encoding="utf-8")) or []
+        return [RunbookComment(**item) for item in raw_comments]
+
+    def _write_runbook_comments(
+        self, incident_id: str, comments: list[RunbookComment]
+    ) -> None:
+        path = self._comments_path(incident_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path = path.with_suffix(path.suffix + ".tmp")
+        serialized = [comment.model_dump() for comment in comments]
+        temporary_path.write_text(
+            yaml.safe_dump(serialized, sort_keys=False, allow_unicode=False),
+            encoding="utf-8",
+        )
+        temporary_path.replace(path)
+
+    def _require_runbook_info(self, metadata: dict, incident_id: str) -> dict:
+        info = metadata.get("generated_runbook")
+        if not isinstance(info, dict) or not info.get("path"):
+            raise RecordNotFoundError(f"runbook for {incident_id}")
+        return info
 
 
 def file_safe_timestamp(timestamp: str) -> str:
@@ -588,6 +886,292 @@ def render_postmortem_report(metadata: dict, body: str) -> str:
         "",
     ]
     return "\n".join(sections).rstrip() + "\n"
+
+
+def render_runbook(
+    metadata: dict,
+    body: str,
+    synthesized: dict[str, Any],
+    generated_at: str,
+) -> str:
+    evidence = parse_markdown_table(extract_section(body, "Evidence"))
+    actions = parse_markdown_table(extract_section(body, "Actions"))
+    approvals = parse_markdown_table(extract_section(body, "Approvals"))
+    signals = metadata.get("signals") or []
+    resources = metadata.get("resources") or []
+    commands = allowed_generated_commands(synthesized.get("commands") or [], actions, approvals)
+    title = metadata.get("title") or metadata.get("id") or "Incident"
+    sections = [
+        f"# Runbook: {title}",
+        "",
+        "## Overview",
+        "",
+        f"- Source incident: `{metadata.get('id', '')}`",
+        f"- Affected service: {metadata.get('affected_service', '')}",
+        f"- Severity: {metadata.get('severity', '')}",
+        f"- Owner: {format_owner(metadata.get('ownership'))}",
+        f"- Final status: {metadata.get('status', '')}",
+        f"- Generated at: {generated_at}",
+        f"- Review state: candidate",
+        "",
+        synthesized.get("summary") or "Generated from incident evidence.",
+        "",
+        "## Detection Signals",
+        "",
+        render_detection_signals(signals, evidence),
+        "",
+        "## Preconditions",
+        "",
+        render_preconditions(metadata, resources),
+        "",
+        "## Diagnosis Steps",
+        "",
+        render_numbered_lines(synthesized.get("diagnosis_steps") or []),
+        "",
+        "## Recovery Steps",
+        "",
+        render_numbered_lines(synthesized.get("recovery_steps") or []),
+        "",
+        "## Executable Commands",
+        "",
+        render_command_examples(commands),
+        "",
+        "## Verification Steps",
+        "",
+        render_numbered_lines(synthesized.get("verification_steps") or []),
+        "",
+        "## Rollback Or Escalation",
+        "",
+        "- Stop and request incident commander approval if observed symptoms differ from this source incident.",
+        "- Revert any service, deployment, or configuration changes if verification fails after an approved remediation.",
+        "- Escalate to the owning service team when command output or resource state does not match the preconditions.",
+        "",
+        "## Source Incident",
+        "",
+        f"- Incident record: `{metadata.get('id', '')}.md`",
+        "- This runbook was generated from incident evidence and remains advisory until human approval.",
+        "- Executable commands are hints for future recovery workflows and must pass normal approval gates before execution.",
+        "",
+    ]
+    if not actions:
+        sections.extend(
+            [
+                "## Known Limitations",
+                "",
+                "- No action rows were recorded, so recovery guidance may be incomplete.",
+                "",
+            ]
+        )
+    return "\n".join(sections).rstrip() + "\n"
+
+
+def render_post_incident_links(metadata: dict) -> str:
+    lines: list[str] = []
+    report = metadata.get("post_incident_report")
+    if report:
+        lines.append(f"- Report: `{report}`")
+    runbook = metadata.get("generated_runbook")
+    if isinstance(runbook, dict) and runbook.get("path"):
+        state = runbook.get("review_state") or "candidate"
+        line = f"- Runbook ({state}): `{runbook['path']}`"
+        if runbook.get("pending_path"):
+            line += f" with pending changes `{runbook['pending_path']}`"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def render_markdown_diff(
+    current_path: str,
+    pending_path: str | None,
+    current_markdown: str,
+    pending_markdown: str,
+) -> str:
+    return "".join(
+        unified_diff(
+            current_markdown.splitlines(keepends=True),
+            pending_markdown.splitlines(keepends=True),
+            fromfile=current_path,
+            tofile=pending_path or current_path,
+        )
+    )
+
+
+def runbook_timestamp(metadata: dict) -> str:
+    return metadata.get("closed_at") or metadata.get("created_at") or metadata.get("first_signal_at") or ""
+
+
+def format_owner(ownership: Any) -> str:
+    if isinstance(ownership, dict):
+        team = ownership.get("team", "")
+        namespace = ownership.get("namespace", "")
+        if team and namespace:
+            return f"{team} / {namespace}"
+        return team or namespace
+    return str(ownership or "")
+
+
+def render_detection_signals(signals: list[dict], evidence: list[dict[str, str]]) -> str:
+    lines: list[str] = []
+    for signal in signals:
+        lines.append(
+            "- "
+            + " | ".join(
+                item
+                for item in [
+                    signal.get("observed_at", ""),
+                    signal.get("source", ""),
+                    signal.get("name", ""),
+                    signal.get("url", ""),
+                ]
+                if item
+            )
+        )
+    for row in evidence:
+        evidence_type = row.get("Type", "")
+        if evidence_type.lower() in {"metric", "metrics", "prometheus", "grafana", "log", "logs", "trace", "traces", "kubernetes"}:
+            lines.append(
+                f"- {row.get('Time', '')} | {evidence_type} | {row.get('Reference', '')} | {row.get('Summary', '')}"
+            )
+    return "\n".join(lines) if lines else "No detection signals were recorded."
+
+
+def render_preconditions(metadata: dict, resources: list[dict]) -> str:
+    lines = [
+        f"- Environment `{metadata.get('environment', '')}` is reachable with read access to incident resources.",
+        "- Operators have approval to run write commands before remediation.",
+    ]
+    for resource in resources:
+        lines.append(
+            f"- `{resource.get('kind', '')}/{resource.get('name', '')}` exists in namespace `{resource.get('namespace', '')}`."
+        )
+    return "\n".join(lines)
+
+
+def render_numbered_lines(lines: list[str]) -> str:
+    items = [line for line in lines if str(line).strip()]
+    if not items:
+        return "1. No steps were recorded in the source incident."
+    return "\n".join(f"{index}. {item}" for index, item in enumerate(items, start=1))
+
+
+def render_command_examples(commands: list[str]) -> str:
+    if not commands:
+        return "No executable command examples were recorded. Commands must be proposed and approved during future recovery."
+    blocks: list[str] = [
+        "These commands are advisory hints. Do not execute them without the normal approval gates.",
+        "",
+    ]
+    for command in commands:
+        blocks.extend(["```sh", strip_inline_code(command), "```", ""])
+    return "\n".join(blocks).rstrip()
+
+
+def choose_runbook_summary(
+    metadata: dict,
+    body: str,
+    decisions: list[dict[str, str]],
+    evidence: list[dict[str, str]],
+) -> str:
+    for row in reversed(decisions):
+        rationale = row.get("Rationale", "").strip()
+        if rationale:
+            return f"Use this runbook when `{metadata.get('affected_service', '')}` shows similar symptoms. Key diagnosis from the source incident: {rationale}"
+    for row in reversed(evidence):
+        summary = row.get("Summary", "").strip()
+        if summary:
+            return f"Use this runbook when `{metadata.get('affected_service', '')}` shows similar symptoms. Key evidence from the source incident: {summary}"
+    summary = extract_section(body, "Summary")
+    return summary or "Use this runbook when the same affected service and signals recur."
+
+
+def choose_diagnosis_steps(
+    timeline: list[dict[str, str]], evidence: list[dict[str, str]]
+) -> list[str]:
+    steps: list[str] = []
+    for row in evidence:
+        reference = row.get("Reference", "").strip()
+        summary = row.get("Summary", "").strip()
+        if reference:
+            steps.append(f"Check `{strip_inline_code(reference)}` and confirm: {summary or 'the observed state matches the source incident.'}")
+    if steps:
+        return steps
+    return [
+        f"Review the incident timeline entry: {entry['text']}"
+        for entry in timeline
+        if entry.get("text")
+    ][:5]
+
+
+def choose_recovery_steps(actions: list[dict[str, str]]) -> list[str]:
+    steps: list[str] = []
+    for row in actions:
+        action = row.get("Action", "").strip()
+        result = row.get("Result", "").strip()
+        command = strip_inline_code(row.get("Command", "").strip())
+        if action and command:
+            steps.append(f"After approval, run `{command}` to {action}. Expected result: {result or 'service state improves.'}")
+        elif action:
+            steps.append(f"After approval, perform: {action}. Expected result: {result or 'service state improves.'}")
+    return steps
+
+
+def filter_approved_verified_actions(
+    actions: list[dict[str, str]], approvals: list[dict[str, str]]
+) -> list[dict[str, str]]:
+    if not has_approved_remediation(approvals):
+        return []
+    return [row for row in actions if action_is_verified(row)]
+
+
+def has_approved_remediation(approvals: list[dict[str, str]]) -> bool:
+    return any((row.get("Decision", "").strip().lower() == "approved") for row in approvals)
+
+
+def action_is_verified(row: dict[str, str]) -> bool:
+    result = row.get("Result", "").strip().lower()
+    if not result:
+        return False
+    rejected_markers = ["proposed", "pending", "failed", "failure", "rejected", "error"]
+    return not any(marker in result for marker in rejected_markers)
+
+
+def choose_verification_steps(
+    actions: list[dict[str, str]], evidence: list[dict[str, str]]
+) -> list[str]:
+    steps = [
+        f"Verify evidence `{row.get('Reference', '')}` shows: {row.get('Summary', '')}"
+        for row in evidence
+        if row.get("Summary")
+    ]
+    for row in actions:
+        result = row.get("Result", "").strip()
+        if result:
+            steps.append(f"Confirm remediation result remains true: {result}")
+    return steps
+
+
+def choose_command_examples(actions: list[dict[str, str]]) -> list[str]:
+    return [
+        strip_inline_code(row.get("Command", "").strip())
+        for row in actions
+        if strip_inline_code(row.get("Command", "").strip())
+    ]
+
+
+def allowed_generated_commands(
+    generated_commands: list[str],
+    actions: list[dict[str, str]],
+    approvals: list[dict[str, str]],
+) -> list[str]:
+    allowed = set(choose_command_examples(filter_approved_verified_actions(actions, approvals)))
+    return [strip_inline_code(command) for command in generated_commands if strip_inline_code(command) in allowed]
+
+
+def strip_inline_code(value: str) -> str:
+    value = value.strip()
+    if value.startswith("`") and value.endswith("`"):
+        return value[1:-1]
+    return value
 
 
 def extract_section(body: str, section: str) -> str:

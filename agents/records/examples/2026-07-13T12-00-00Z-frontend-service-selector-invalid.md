@@ -33,6 +33,7 @@ resources:
     namespace: otel-demo
     name: frontend-proxy
 post_incident_report: reports/2026-07-13T12-00-00Z-frontend-service-selector-invalid.md
+generated_runbook: null
 ---
 
 # 2026-07-13T12:00:00Z-frontend-service-selector-invalid

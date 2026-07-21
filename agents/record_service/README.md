@@ -45,6 +45,20 @@ Core APIs:
   post-mortem report for a resolved or closed incident, store it under
   `storage.postmortem_reports_path`, and link it from the incident record.
 - `GET /reports/{report_path}`: fetch a generated post-incident report.
+- `POST /incidents/{incident_id}/runbook`: generate a candidate Markdown
+  runbook for a resolved or closed incident, or create a pending refresh diff
+  when an approved runbook already exists.
+- `GET /incidents/{incident_id}/runbook`: read generated runbook review state,
+  comments, pending refresh content, and diff metadata for the UI.
+- `POST /incidents/{incident_id}/runbook/comments`: add an inline review
+  comment to the generated runbook.
+- `POST /incidents/{incident_id}/runbook/approve`: approve a candidate runbook
+  or pending refresh diff and promote it to the stable runbook path.
+- `POST /incidents/{incident_id}/runbook/request-changes`: mark the current
+  candidate or pending diff as needing changes without replacing approved
+  content.
+- `GET /runbooks/{runbook_path}`: fetch a generated runbook from
+  `storage.generated_runbooks_path`.
 
 The operator UI is a separate service under `agents/web_ui`. `make serve local`
 starts both the record API and the UI for local demos.
@@ -54,6 +68,11 @@ Storage design:
 - `MarkdownRecordStore` owns all file IO.
 - API handlers do not manipulate Markdown directly.
 - Writes use per-record in-process locks and atomic temp-file replacement.
+- Generated runbooks use stable paths, pending refresh files, and sidecar review
+  comments under `storage.generated_runbooks_path`.
+- Runbook synthesis uses the configured OpenAI-compatible model provider when
+  model environment variables are present, and falls back to deterministic local
+  synthesis when credentials are absent.
 - `UpdateHook.after_write()` is called after durable writes so git sync can be
   added later without changing API handlers.
 

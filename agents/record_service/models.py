@@ -150,4 +150,40 @@ class PostmortemReportResponse(BaseModel):
     record: IncidentRecord
 
 
+RunbookReviewState = Literal["candidate", "approved", "changes_requested"]
+
+
+class RunbookCommentRequest(BaseModel):
+    anchor: str = Field(min_length=1)
+    text: str = Field(min_length=1)
+    author: str = Field(default="human_operator", min_length=1)
+    created_at: Timestamp
+
+
+class RunbookReviewRequest(BaseModel):
+    reviewed_at: Timestamp
+    reviewer: str = Field(default="human_operator", min_length=1)
+    notes: str = ""
+
+
+class RunbookComment(BaseModel):
+    id: str
+    anchor: str
+    text: str
+    author: str
+    created_at: Timestamp
+
+
+class RunbookResponse(BaseModel):
+    incident_id: str
+    runbook_path: str
+    markdown: str
+    review_state: RunbookReviewState
+    comments: list[RunbookComment] = []
+    pending_path: str | None = None
+    pending_markdown: str | None = None
+    diff_markdown: str | None = None
+    record: IncidentRecord
+
+
 IncidentListStatus = Literal["active", "closed", "all"]

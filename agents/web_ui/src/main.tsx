@@ -38,6 +38,26 @@ type IncidentRecord = {
   markdown: string;
 };
 
+type RunbookComment = {
+  id: string;
+  anchor: string;
+  text: string;
+  author: string;
+  created_at: string;
+};
+
+type RunbookResponse = {
+  incident_id: string;
+  runbook_path: string;
+  markdown: string;
+  review_state: "candidate" | "approved" | "changes_requested";
+  comments: RunbookComment[];
+  pending_path: string | null;
+  pending_markdown: string | null;
+  diff_markdown: string | null;
+  record: IncidentRecord;
+};
+
 type ParsedRecord = {
   timeline: Array<{ time: string; role: string; status: string; text: string }>;
   decisions: Array<Record<string, string>>;
@@ -87,6 +107,11 @@ const api = {
     if (!response.ok) throw new Error(`report failed: ${response.status}`);
     return response.text();
   },
+  async runbook(path: string): Promise<string> {
+    const response = await fetch(`/api/runbooks/${path}`);
+    if (!response.ok) throw new Error(`runbook failed: ${response.status}`);
+    return response.text();
+  },
   async generatePostmortem(id: string): Promise<{
     incident_id: string;
     report_path: string;
@@ -99,7 +124,45 @@ const api = {
     if (!response.ok) throw new Error(`generate report failed: ${response.status}`);
     return response.json();
   },
+  async generateRunbook(id: string): Promise<RunbookResponse> {
+    const response = await fetch(`/api/incidents/${id}/runbook`, {
+      method: "POST",
+    });
+    if (!response.ok) throw new Error(`generate runbook failed: ${response.status}`);
+    return response.json();
+  },
+  async getRunbookPayload(id: string): Promise<RunbookResponse> {
+    const response = await fetch(`/api/incidents/${id}/runbook`);
+    if (!response.ok) throw new Error(`runbook payload failed: ${response.status}`);
+    return response.json();
+  },
+  async commentRunbook(
+    id: string,
+    body: { anchor: string; text: string; author: string; created_at: string },
+  ): Promise<RunbookResponse> {
+    return api.post(`/incidents/${id}/runbook/comments`, body);
+  },
+  async approveRunbook(id: string): Promise<RunbookResponse> {
+    return api.post(`/incidents/${id}/runbook/approve`, {
+      reviewed_at: now(),
+      reviewer: "human_operator",
+      notes: "Approved from local UI.",
+    });
+  },
+  async requestRunbookChanges(id: string): Promise<RunbookResponse> {
+    return api.post(`/incidents/${id}/runbook/request-changes`, {
+      reviewed_at: now(),
+      reviewer: "human_operator",
+      notes: "Changes requested from local UI.",
+    });
+  },
 };
+
+async function loadRunbookFromRecord(record: IncidentRecord): Promise<RunbookResponse | null> {
+  const info = record.metadata.generated_runbook;
+  if (!info?.path) return null;
+  return api.getRunbookPayload(record.id);
+}
 
 function App() {
   const [filter, setFilter] = useState("active");
@@ -107,11 +170,13 @@ function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [record, setRecord] = useState<IncidentRecord | null>(null);
   const [report, setReport] = useState("");
+  const [runbook, setRunbook] = useState<RunbookResponse | null>(null);
   const [error, setError] = useState("");
   const [isManualOpen, setManualOpen] = useState(false);
   const [autoRefreshMs, setAutoRefreshMs] = useState(30_000);
   const [viewMode, setViewMode] = useState<"internal" | "public">("internal");
   const [isGeneratingReport, setGeneratingReport] = useState(false);
+  const [isGeneratingRunbook, setGeneratingRunbook] = useState(false);
 
   async function loadList(nextFilter = filter) {
     setError("");
@@ -134,6 +199,7 @@ function App() {
     const data = await api.get(id);
     setRecord(data);
     setReport("");
+    setRunbook(await loadRunbookFromRecord(data));
   }
 
   useEffect(() => {
@@ -277,7 +343,9 @@ function App() {
                 parsed={parsed}
                 pendingApprovals={pendingApprovals}
                 report={report}
+                runbook={runbook}
                 isGeneratingReport={isGeneratingReport}
+                isGeneratingRunbook={isGeneratingRunbook}
                 onGenerateReport={async () => {
                   setGeneratingReport(true);
                   try {
@@ -292,6 +360,42 @@ function App() {
                 onReport={async () => {
                   if (!metadata.post_incident_report) return;
                   setReport(await api.report(metadata.post_incident_report));
+                }}
+                onGenerateRunbook={async () => {
+                  setGeneratingRunbook(true);
+                  try {
+                    const generated = await api.generateRunbook(record.id);
+                    setRecord(generated.record);
+                    setRunbook(generated);
+                    await loadList();
+                  } finally {
+                    setGeneratingRunbook(false);
+                  }
+                }}
+                onRunbook={async () => {
+                  setRunbook(await api.getRunbookPayload(record.id));
+                }}
+                onRunbookComment={async (anchor, text) => {
+                  const updated = await api.commentRunbook(record.id, {
+                    anchor,
+                    text,
+                    author: "human_operator",
+                    created_at: now(),
+                  });
+                  setRecord(updated.record);
+                  setRunbook(updated);
+                }}
+                onApproveRunbook={async () => {
+                  const updated = await api.approveRunbook(record.id);
+                  setRecord(updated.record);
+                  setRunbook(updated);
+                  await loadList();
+                }}
+                onRequestRunbookChanges={async () => {
+                  const updated = await api.requestRunbookChanges(record.id);
+                  setRecord(updated.record);
+                  setRunbook(updated);
+                  await loadList();
                 }}
                 onApproval={async (decision) => {
                   const pending = pendingApprovals[0];
@@ -366,9 +470,16 @@ function IncidentDetail({
   parsed,
   pendingApprovals,
   report,
+  runbook,
   isGeneratingReport,
+  isGeneratingRunbook,
   onGenerateReport,
   onReport,
+  onGenerateRunbook,
+  onRunbook,
+  onRunbookComment,
+  onApproveRunbook,
+  onRequestRunbookChanges,
   onApproval,
   onApproveIncident,
   onClose,
@@ -378,9 +489,16 @@ function IncidentDetail({
   parsed: ParsedRecord;
   pendingApprovals: Array<Record<string, string>>;
   report: string;
+  runbook: RunbookResponse | null;
   isGeneratingReport: boolean;
+  isGeneratingRunbook: boolean;
   onGenerateReport: () => Promise<void>;
   onReport: () => Promise<void>;
+  onGenerateRunbook: () => Promise<void>;
+  onRunbook: () => Promise<void>;
+  onRunbookComment: (anchor: string, text: string) => Promise<void>;
+  onApproveRunbook: () => Promise<void>;
+  onRequestRunbookChanges: () => Promise<void>;
   onApproval: (decision: "approved" | "rejected") => Promise<void>;
   onApproveIncident: () => Promise<void>;
   onClose: () => Promise<void>;
@@ -389,9 +507,17 @@ function IncidentDetail({
   const metadata = record.metadata;
   const canGenerateReport = metadata.status === "resolved" || metadata.status === "closed";
   const reportPath = String(metadata.post_incident_report || "");
+  const runbookInfo = metadata.generated_runbook || null;
+  const runbookPath = String(runbookInfo?.path || "");
   const hasPostmortemReport = Boolean(reportPath);
-  const [activeTab, setActiveTab] = useState<"activity" | "postmortem">("activity");
-  const visibleTab = hasPostmortemReport ? activeTab : "activity";
+  const hasRunbook = Boolean(runbookPath);
+  const [activeTab, setActiveTab] = useState<"activity" | "postmortem" | "runbook">("activity");
+  const visibleTab =
+    activeTab === "postmortem" && !hasPostmortemReport
+      ? "activity"
+      : activeTab === "runbook" && !hasRunbook
+        ? "activity"
+        : activeTab;
 
   async function openPostmortemTab() {
     setActiveTab("postmortem");
@@ -403,6 +529,18 @@ function IncidentDetail({
   async function generateReport() {
     await onGenerateReport();
     setActiveTab("postmortem");
+  }
+
+  async function openRunbookTab() {
+    setActiveTab("runbook");
+    if (runbookPath && !runbook?.markdown) {
+      await onRunbook();
+    }
+  }
+
+  async function generateRunbook() {
+    await onGenerateRunbook();
+    setActiveTab("runbook");
   }
 
   return (
@@ -430,6 +568,16 @@ function IncidentDetail({
                 <FileText className="h-4 w-4" /> {isGeneratingReport ? "Generating" : "Generate report"}
               </Button>
             )}
+            {canGenerateReport && (
+              <Button
+                variant="outline"
+                onClick={generateRunbook}
+                disabled={isGeneratingRunbook}
+              >
+                <FileText className="h-4 w-4" />{" "}
+                {isGeneratingRunbook ? "Generating" : hasRunbook ? "Refresh runbook" : "Generate runbook"}
+              </Button>
+            )}
             {metadata.status === "closed" || metadata.status === "resolved" ? (
               <Button variant="outline" onClick={onReopen}>Reopen</Button>
             ) : (
@@ -444,7 +592,7 @@ function IncidentDetail({
         </div>
       </Panel>
 
-      {hasPostmortemReport && (
+      {(hasPostmortemReport || hasRunbook) && (
         <div className="flex rounded-md border border-zinc-300 bg-white p-1">
           <button
             onClick={() => setActiveTab("activity")}
@@ -454,14 +602,26 @@ function IncidentDetail({
           >
             Activity
           </button>
-          <button
-            onClick={() => openPostmortemTab().catch(() => undefined)}
-            className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
-              visibleTab === "postmortem" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
-            }`}
-          >
-            Post-mortem
-          </button>
+          {hasPostmortemReport && (
+            <button
+              onClick={() => openPostmortemTab().catch(() => undefined)}
+              className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
+                visibleTab === "postmortem" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+              }`}
+            >
+              Post-mortem
+            </button>
+          )}
+          {hasRunbook && (
+            <button
+              onClick={() => openRunbookTab().catch(() => undefined)}
+              className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
+                visibleTab === "runbook" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+              }`}
+            >
+              Runbook
+            </button>
+          )}
         </div>
       )}
 
@@ -543,7 +703,7 @@ function IncidentDetail({
             <TablePanel title="Communications" rows={parsed.communications} />
           </div>
         </>
-      ) : (
+      ) : visibleTab === "postmortem" ? (
         <Panel title="Post-incident report">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 text-sm text-zinc-500">
@@ -572,8 +732,135 @@ function IncidentDetail({
             <MarkdownReport markdown={report} />
           )}
         </Panel>
+      ) : (
+        <RunbookPanel
+          runbook={runbook}
+          runbookInfo={runbookInfo}
+          canGenerate={canGenerateReport}
+          isGenerating={isGeneratingRunbook}
+          onGenerate={generateRunbook}
+          onComment={onRunbookComment}
+          onApprove={onApproveRunbook}
+          onRequestChanges={onRequestRunbookChanges}
+        />
       )}
     </div>
+  );
+}
+
+function RunbookPanel({
+  runbook,
+  runbookInfo,
+  canGenerate,
+  isGenerating,
+  onGenerate,
+  onComment,
+  onApprove,
+  onRequestChanges,
+}: {
+  runbook: RunbookResponse | null;
+  runbookInfo: Record<string, any> | null;
+  canGenerate: boolean;
+  isGenerating: boolean;
+  onGenerate: () => Promise<void>;
+  onComment: (anchor: string, text: string) => Promise<void>;
+  onApprove: () => Promise<void>;
+  onRequestChanges: () => Promise<void>;
+}) {
+  const [anchor, setAnchor] = useState("Recovery Steps");
+  const [comment, setComment] = useState("");
+  const state = runbook?.review_state || runbookInfo?.review_state || "candidate";
+  const path = runbook?.runbook_path || runbookInfo?.path || "";
+  const pendingPath = runbook?.pending_path || runbookInfo?.pending_path || "";
+  return (
+    <Panel title="Runbook review">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0 text-sm text-zinc-500">
+          <span>{path || "No runbook linked."}</span>
+          <span className="ml-2 rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">
+            {state}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={onGenerate}
+            disabled={!canGenerate || isGenerating}
+          >
+            <FileText className="h-4 w-4" />{" "}
+            {isGenerating ? "Generating" : path ? "Refresh runbook" : "Generate runbook"}
+          </Button>
+          {(state === "candidate" || pendingPath || state === "changes_requested") && (
+            <>
+              <Button className="bg-emerald-700 hover:bg-emerald-800" onClick={onApprove}>
+                <Check className="h-4 w-4" /> Approve
+              </Button>
+              <Button className="bg-red-700 hover:bg-red-800" onClick={onRequestChanges}>
+                <X className="h-4 w-4" /> Request changes
+              </Button>
+            </>
+          )}
+          {path && (
+            <a
+              className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
+              href={`/api/runbooks/${path}`}
+              download
+            >
+              <Download className="h-4 w-4" /> Download Markdown
+            </a>
+          )}
+        </div>
+      </div>
+
+      {pendingPath && (
+        <div className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3">
+          <div className="mb-2 text-sm font-semibold text-amber-950">Pending refresh diff</div>
+          <pre className="max-h-72 overflow-auto rounded-md bg-white p-3 text-xs leading-5 text-zinc-800">
+            {runbook?.diff_markdown || "Diff is available after refreshing in this session."}
+          </pre>
+        </div>
+      )}
+
+      <div className="mb-4 grid gap-3 rounded-md border border-zinc-200 bg-zinc-50 p-3 md:grid-cols-[220px_1fr_auto]">
+        <Field label="Comment anchor" value={anchor} onChange={setAnchor} />
+        <Field label="Inline comment" value={comment} onChange={setComment} />
+        <div className="flex items-end">
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (!comment.trim()) return;
+              onComment(anchor, comment).then(() => setComment(""));
+            }}
+            disabled={!path}
+          >
+            Add comment
+          </Button>
+        </div>
+      </div>
+
+      {runbook?.comments && runbook.comments.length > 0 && (
+        <div className="mb-4 grid gap-2">
+          {runbook.comments.map((item) => (
+            <div key={item.id} className="rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm">
+              <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
+                <span className="font-medium text-zinc-700">{item.anchor}</span>
+                <span>{item.author}</span>
+                <span>{formatTime(item.created_at)}</span>
+              </div>
+              <div>{item.text}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {runbook?.markdown ? (
+          <MarkdownReport markdown={runbook.markdown} comments={runbook.comments} />
+      ) : (
+        <div className="rounded-md border border-dashed border-zinc-300 bg-white p-4 text-sm text-zinc-500">
+          Generate or open a runbook to review it.
+        </div>
+      )}
+    </Panel>
   );
 }
 
@@ -791,31 +1078,41 @@ function TablePanel({ title, rows }: { title: string; rows: Array<Record<string,
   );
 }
 
-function MarkdownReport({ markdown }: { markdown: string }) {
+function MarkdownReport({ markdown, comments = [] }: { markdown: string; comments?: RunbookComment[] }) {
   const blocks = parseMarkdownBlocks(markdown);
   return (
     <article className="min-h-[28rem] rounded-md border border-zinc-200 bg-zinc-50 p-5 text-sm text-zinc-800">
       <div className="space-y-4">
         {blocks.map((block, index) => {
           if (block.type === "heading") {
+            const anchoredComments = commentsForAnchor(comments, block.text);
             if (block.level === 1) {
               return (
-                <h1 key={index} className="border-b border-zinc-300 pb-3 text-2xl font-semibold text-zinc-950">
-                  {renderInlineMarkdown(block.text)}
-                </h1>
+                <React.Fragment key={index}>
+                  <h1 className="border-b border-zinc-300 pb-3 text-2xl font-semibold text-zinc-950">
+                    {renderInlineMarkdown(block.text)}
+                  </h1>
+                  <InlineComments comments={anchoredComments} />
+                </React.Fragment>
               );
             }
             if (block.level === 2) {
               return (
-                <h2 key={index} className="pt-2 text-lg font-semibold text-zinc-950">
-                  {renderInlineMarkdown(block.text)}
-                </h2>
+                <React.Fragment key={index}>
+                  <h2 className="pt-2 text-lg font-semibold text-zinc-950">
+                    {renderInlineMarkdown(block.text)}
+                  </h2>
+                  <InlineComments comments={anchoredComments} />
+                </React.Fragment>
               );
             }
             return (
-              <h3 key={index} className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
-                {renderInlineMarkdown(block.text)}
-              </h3>
+              <React.Fragment key={index}>
+                <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
+                  {renderInlineMarkdown(block.text)}
+                </h3>
+                <InlineComments comments={anchoredComments} />
+              </React.Fragment>
             );
           }
           if (block.type === "list") {
@@ -841,6 +1138,33 @@ function MarkdownReport({ markdown }: { markdown: string }) {
       </div>
     </article>
   );
+}
+
+function InlineComments({ comments }: { comments: RunbookComment[] }) {
+  if (comments.length === 0) return null;
+  return (
+    <div className="rounded-md border border-sky-200 bg-sky-50 p-3">
+      <div className="mb-2 text-xs font-semibold uppercase text-sky-800">Review comments</div>
+      <div className="grid gap-2">
+        {comments.map((comment) => (
+          <div key={comment.id} className="text-sm text-sky-950">
+            <span className="font-medium">{comment.author}</span>{" "}
+            <span className="text-xs text-sky-700">{formatTime(comment.created_at)}</span>
+            <div>{comment.text}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function commentsForAnchor(comments: RunbookComment[], heading: string) {
+  const normalizedHeading = normalizeAnchor(heading);
+  return comments.filter((comment) => normalizeAnchor(comment.anchor) === normalizedHeading);
+}
+
+function normalizeAnchor(value: string) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
 function MarkdownTable({ rows }: { rows: string[][] }) {

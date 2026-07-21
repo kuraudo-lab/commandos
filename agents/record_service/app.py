@@ -19,17 +19,22 @@ from agents.record_service.models import (
     IncidentListStatus,
     IncidentRecord,
     PostmortemReportResponse,
+    RunbookCommentRequest,
+    RunbookResponse,
+    RunbookReviewRequest,
     StatusUpdateAppendRequest,
     TimelineAppendRequest,
     UpdateIncidentRequest,
 )
 from agents.record_service.storage import (
+    DeterministicRunbookGenerator,
     InvalidIncidentTransitionError,
     InvalidRecordIdError,
     MarkdownRecordStore,
     RecordAlreadyExistsError,
     RecordNotFoundError,
 )
+from agents.record_service.runbook_generation import OpenAiRunbookGenerator
 from agents.orchestrator.config import (
     DEFAULT_LOCAL_CONFIG,
     configured_storage_paths,
@@ -39,10 +44,18 @@ from agents.orchestrator.config import (
 
 def default_store() -> MarkdownRecordStore:
     config_path = Path(os.environ.get("AGENT_CONFIG_PATH", str(DEFAULT_LOCAL_CONFIG)))
-    storage_paths = configured_storage_paths(load_orchestrator_config(config_path))
+    config = load_orchestrator_config(config_path)
+    storage_paths = configured_storage_paths(config)
     records_dir = storage_paths["incident_records_path"]
     reports_dir = storage_paths["postmortem_reports_path"]
-    return MarkdownRecordStore(records_dir=records_dir, reports_dir=reports_dir)
+    runbooks_dir = storage_paths["generated_runbooks_path"]
+    runbook_generator = OpenAiRunbookGenerator.from_config(config) or DeterministicRunbookGenerator()
+    return MarkdownRecordStore(
+        records_dir=records_dir,
+        reports_dir=reports_dir,
+        runbooks_dir=runbooks_dir,
+        runbook_generator=runbook_generator,
+    )
 
 
 def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
@@ -195,6 +208,99 @@ def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
         except (InvalidRecordIdError, RecordNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    @app.post(
+        "/incidents/{incident_id}/runbook",
+        response_model=RunbookResponse,
+    )
+    def generate_runbook(incident_id: str) -> RunbookResponse:
+        try:
+            return _runbook_response(incident_id, record_store.generate_runbook(incident_id))
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InvalidIncidentTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.get(
+        "/incidents/{incident_id}/runbook",
+        response_model=RunbookResponse,
+    )
+    def get_runbook_payload(incident_id: str) -> RunbookResponse:
+        try:
+            return _runbook_response(incident_id, record_store.get_runbook_payload(incident_id))
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post(
+        "/incidents/{incident_id}/runbook/comments",
+        response_model=RunbookResponse,
+    )
+    def add_runbook_comment(
+        incident_id: str, request: RunbookCommentRequest
+    ) -> RunbookResponse:
+        try:
+            return _runbook_response(
+                incident_id,
+                record_store.add_runbook_comment(
+                    incident_id=incident_id,
+                    anchor=request.anchor,
+                    text=request.text,
+                    author=request.author,
+                    created_at=request.created_at,
+                ),
+            )
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post(
+        "/incidents/{incident_id}/runbook/approve",
+        response_model=RunbookResponse,
+    )
+    def approve_runbook(
+        incident_id: str, request: RunbookReviewRequest
+    ) -> RunbookResponse:
+        try:
+            return _runbook_response(
+                incident_id,
+                record_store.approve_runbook(
+                    incident_id,
+                    request.reviewed_at,
+                    request.reviewer,
+                    request.notes,
+                ),
+            )
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.post(
+        "/incidents/{incident_id}/runbook/request-changes",
+        response_model=RunbookResponse,
+    )
+    def request_runbook_changes(
+        incident_id: str, request: RunbookReviewRequest
+    ) -> RunbookResponse:
+        try:
+            return _runbook_response(
+                incident_id,
+                record_store.request_runbook_changes(
+                    incident_id,
+                    request.reviewed_at,
+                    request.reviewer,
+                    request.notes,
+                ),
+            )
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get("/runbooks/{runbook_path:path}")
+    def get_runbook(runbook_path: str) -> Response:
+        try:
+            return Response(
+                content=record_store.get_runbook(runbook_path),
+                media_type="text/markdown",
+            )
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
     return app
 
 
@@ -203,6 +309,20 @@ def _append_or_404(append_method, incident_id: str, request) -> IncidentRecord:
         return append_method(incident_id, request)
     except (InvalidRecordIdError, RecordNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _runbook_response(incident_id: str, payload) -> RunbookResponse:
+    return RunbookResponse(
+        incident_id=incident_id,
+        runbook_path=payload.runbook_path,
+        markdown=payload.markdown,
+        review_state=payload.review_state,
+        comments=payload.comments,
+        pending_path=payload.pending_path,
+        pending_markdown=payload.pending_markdown,
+        diff_markdown=payload.diff_markdown,
+        record=payload.record,
+    )
 
 
 app = create_app()

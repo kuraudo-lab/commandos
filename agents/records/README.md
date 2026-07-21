@@ -46,6 +46,23 @@ Required fields:
 - `signals`: signal source, name, timestamp, and optional alert url.
 - `resources`: affected resource refs.
 - `post_incident_report`: linked report path or `null`.
+- `generated_runbook`: linked generated runbook metadata or `null`.
+
+`generated_runbook` uses this shape when a runbook exists:
+
+```yaml
+generated_runbook:
+  path: 2026-07-13T12-00-00Z-frontend-service-selector-invalid-runbook.md
+  generated_at: "2026-07-13T12:21:00Z"
+  review_state: candidate
+  approved_at: null
+  pending_path: null
+  pending_generated_at: null
+```
+
+Allowed review states are `candidate`, `approved`, and `changes_requested`.
+Refreshes of approved runbooks keep `path` stable and store pending content in
+`pending_path` until a human approves it.
 
 Timestamps must be UTC ISO-8601 strings ending in `Z`.
 
@@ -142,8 +159,9 @@ Communications are public-safe status page updates:
 
 ## Post-Incident Report
 
-Keep the section empty until a report exists. When generated, set
-`post_incident_report` in front matter and link it in this section.
+Keep the section empty until a report or runbook exists. When generated, set
+`post_incident_report` or `generated_runbook` in front matter and link it in
+this section.
 
 ## Write Ownership
 

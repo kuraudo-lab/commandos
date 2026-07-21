@@ -16,6 +16,7 @@ def make_client(tmp_path: Path) -> TestClient:
     store = MarkdownRecordStore(
         records_dir=tmp_path / "incidents",
         reports_dir=tmp_path / "reports",
+        runbooks_dir=tmp_path / "runbooks",
     )
     return TestClient(create_app(store))
 
@@ -362,6 +363,16 @@ def test_generate_postmortem_writes_report_and_links_record(tmp_path: Path) -> N
         },
     )
     client.post(
+        f"/incidents/{incident_id}/actions",
+        json={
+            "time": "2026-07-13T12:05:30Z",
+            "role": "operations_lead",
+            "action": "Draft risky cleanup",
+            "command": "kubectl delete pod frontend -n otel-demo",
+            "result": "Proposed remediation steps recorded.",
+        },
+    )
+    client.post(
         f"/incidents/{incident_id}/evidence",
         json={
             "time": "2026-07-13T12:07:00Z",
@@ -400,6 +411,198 @@ def test_generate_postmortem_writes_report_and_links_record(tmp_path: Path) -> N
     report_response = client.get(f"/reports/{payload['report_path']}")
     assert report_response.status_code == 200
     assert report_response.text == payload["markdown"]
+
+
+def test_generate_runbook_requires_resolved_or_closed_incident(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+
+    response = client.post(f"/incidents/{incident_id}/runbook")
+
+    assert response.status_code == 409
+    assert "cannot generate runbook" in response.json()["detail"]
+
+
+def test_generate_runbook_reviews_comments_refresh_diff_and_download(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+    client.post(
+        f"/incidents/{incident_id}/decisions",
+        json={
+            "time": "2026-07-13T12:03:00Z",
+            "role": "incident_commander",
+            "decision": "Request selector fix",
+            "rationale": "The frontend Service selector no longer matched ready pods.",
+            "outcome": "Approved",
+        },
+    )
+    client.post(
+        f"/incidents/{incident_id}/actions",
+        json={
+            "time": "2026-07-13T12:05:00Z",
+            "role": "operations_lead",
+            "action": "Recover frontend Service selector",
+            "command": "kubectl patch service frontend-proxy -n otel-demo",
+            "result": "Endpoints restored.",
+        },
+    )
+    client.post(
+        f"/incidents/{incident_id}/evidence",
+        json={
+            "time": "2026-07-13T12:07:00Z",
+            "role": "operations_lead",
+            "type": "prometheus",
+            "reference": "probe_success",
+            "summary": "Blackbox success returned to 1.",
+        },
+    )
+    client.post(
+        f"/incidents/{incident_id}/approvals",
+        json={
+            "requested_at": "2026-07-13T12:20:00Z",
+            "requested_by": "incident_commander",
+            "action": "resolve-incident",
+            "approver": "human_operator",
+            "decision_at": "2026-07-13T12:21:00Z",
+            "decision": "approved",
+            "notes": "Stable after monitoring.",
+        },
+    )
+
+    generate_response = client.post(f"/incidents/{incident_id}/runbook")
+
+    assert generate_response.status_code == 200
+    generated = generate_response.json()
+    assert generated["runbook_path"] == f"{incident_id}-runbook.md"
+    assert generated["review_state"] == "candidate"
+    assert generated["pending_path"] is None
+    assert "# Runbook:" in generated["markdown"]
+    assert "## Executable Commands" in generated["markdown"]
+    assert "kubectl patch service frontend-proxy -n otel-demo" in generated["markdown"]
+    assert "kubectl delete pod frontend -n otel-demo" not in generated["markdown"]
+    assert "must pass normal approval gates" in generated["markdown"]
+    assert generated["record"]["metadata"]["generated_runbook"]["path"] == generated["runbook_path"]
+    assert generated["record"]["metadata"]["generated_runbook"]["review_state"] == "candidate"
+    assert f"- Runbook (candidate): `{generated['runbook_path']}`" in generated["record"]["markdown"]
+
+    comment_response = client.post(
+        f"/incidents/{incident_id}/runbook/comments",
+        json={
+            "anchor": "Recovery Steps",
+            "text": "Confirm namespace before approving.",
+            "author": "reviewer",
+            "created_at": "2026-07-13T12:30:00Z",
+        },
+    )
+    assert comment_response.status_code == 200
+    assert comment_response.json()["comments"] == [
+        {
+            "id": "c001",
+            "anchor": "Recovery Steps",
+            "text": "Confirm namespace before approving.",
+            "author": "reviewer",
+            "created_at": "2026-07-13T12:30:00Z",
+        }
+    ]
+
+    candidate_refresh_response = client.post(f"/incidents/{incident_id}/runbook")
+    assert candidate_refresh_response.status_code == 200
+    candidate_refreshed = candidate_refresh_response.json()
+    assert candidate_refreshed["review_state"] == "candidate"
+    assert candidate_refreshed["pending_path"] == f"{incident_id}-runbook.pending.md"
+    assert candidate_refreshed["pending_markdown"] == generated["markdown"]
+    assert candidate_refreshed["comments"][0]["text"] == "Confirm namespace before approving."
+
+    reload_response = client.get(f"/incidents/{incident_id}/runbook")
+    assert reload_response.status_code == 200
+    reloaded = reload_response.json()
+    assert reloaded["comments"][0]["anchor"] == "Recovery Steps"
+    assert reloaded["pending_path"] == candidate_refreshed["pending_path"]
+    assert reloaded["pending_markdown"] == candidate_refreshed["pending_markdown"]
+    assert reloaded["diff_markdown"] == candidate_refreshed["diff_markdown"]
+
+    approve_response = client.post(
+        f"/incidents/{incident_id}/runbook/approve",
+        json={
+            "reviewed_at": "2026-07-13T12:31:00Z",
+            "reviewer": "human_operator",
+            "notes": "Approved for future advisory use.",
+        },
+    )
+    assert approve_response.status_code == 200
+    assert approve_response.json()["review_state"] == "approved"
+    assert approve_response.json()["record"]["metadata"]["generated_runbook"][
+        "approved_at"
+    ] == "2026-07-13T12:31:00Z"
+    assert approve_response.json()["record"]["metadata"]["generated_runbook"][
+        "approved_by"
+    ] == "human_operator"
+    assert approve_response.json()["record"]["metadata"]["generated_runbook"][
+        "approval_notes"
+    ] == "Approved for future advisory use."
+
+    client.post(
+        f"/incidents/{incident_id}/actions",
+        json={
+            "time": "2026-07-13T12:32:00Z",
+            "role": "operations_lead",
+            "action": "Verify frontend endpoint",
+            "command": "kubectl get endpoints frontend-proxy -n otel-demo",
+            "result": "Endpoint subsets remained populated.",
+        },
+    )
+
+    refresh_response = client.post(f"/incidents/{incident_id}/runbook")
+
+    assert refresh_response.status_code == 200
+    refreshed = refresh_response.json()
+    assert refreshed["review_state"] == "approved"
+    assert refreshed["pending_path"] == f"{incident_id}-runbook.pending.md"
+    assert "kubectl get endpoints frontend-proxy -n otel-demo" in refreshed["pending_markdown"]
+    assert "--- " + generated["runbook_path"] in refreshed["diff_markdown"]
+    assert "+++ " + refreshed["pending_path"] in refreshed["diff_markdown"]
+    assert "pending changes" in refreshed["record"]["markdown"]
+
+    request_changes_response = client.post(
+        f"/incidents/{incident_id}/runbook/request-changes",
+        json={
+            "reviewed_at": "2026-07-13T12:33:00Z",
+            "reviewer": "human_operator",
+            "notes": "Needs command wording updates.",
+        },
+    )
+    assert request_changes_response.status_code == 200
+    assert request_changes_response.json()["review_state"] == "changes_requested"
+    assert request_changes_response.json()["pending_path"] == refreshed["pending_path"]
+    assert request_changes_response.json()["record"]["metadata"]["generated_runbook"][
+        "changes_requested_by"
+    ] == "human_operator"
+
+    changes_requested_refresh_response = client.post(f"/incidents/{incident_id}/runbook")
+    assert changes_requested_refresh_response.status_code == 200
+    assert changes_requested_refresh_response.json()["review_state"] == "changes_requested"
+    assert changes_requested_refresh_response.json()["pending_path"] == refreshed["pending_path"]
+    stable_before_approval = client.get(f"/runbooks/{generated['runbook_path']}").text
+    assert "kubectl get endpoints frontend-proxy -n otel-demo" not in stable_before_approval
+
+    approve_refresh_response = client.post(
+        f"/incidents/{incident_id}/runbook/approve",
+        json={
+            "reviewed_at": "2026-07-13T12:34:00Z",
+            "reviewer": "human_operator",
+            "notes": "Approved after review.",
+        },
+    )
+    assert approve_refresh_response.status_code == 200
+    assert approve_refresh_response.json()["review_state"] == "approved"
+    assert approve_refresh_response.json()["pending_path"] is None
+    assert "kubectl get endpoints frontend-proxy -n otel-demo" in approve_refresh_response.json()[
+        "markdown"
+    ]
+
+    runbook_response = client.get(f"/runbooks/{generated['runbook_path']}")
+    assert runbook_response.status_code == 200
+    assert runbook_response.text == approve_refresh_response.json()["markdown"]
 
 
 def test_concurrent_timeline_appends_do_not_drop_updates(tmp_path: Path) -> None:

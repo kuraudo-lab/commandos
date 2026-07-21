@@ -122,3 +122,6 @@ state.
 | [11](specs/stories/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Planned | New delivery story split from Story 5. |
 | [12](specs/stories/012-build-incident-management-web-ui.md) | Build incident management web UI | In progress | Independent web UI service has initial incident display and mock data; service packaging and deployment are still pending. |
 | [13](specs/stories/013-deploy-and-verify-the-agent-system.md) | Deploy and verify the agent system | Planned | New delivery story split from Story 5. |
+| [14](specs/stories/014-generate-post-mortem-from-incident.md) | Generate Post-Mortem from Incident | Done | Record service and web UI can generate, view, and download deterministic Markdown post-mortem reports for resolved or closed incidents. |
+| [15](specs/stories/015-generate-kb-runbooks-from-incident.md) | Generate KB Runbooks from Incident | Done | Record service and web UI can generate candidate runbooks, collect review comments, approve or request changes, refresh through pending diffs, render executable command hints, and download Markdown. |
+| [16](specs/stories/016-kb-runbooks-should-be-loaded.md) | KB Runbooks Should Be Loaded | Planned | Story spec file exists as a placeholder and still needs scope and acceptance criteria. |

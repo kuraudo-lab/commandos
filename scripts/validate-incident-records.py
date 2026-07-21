@@ -30,6 +30,7 @@ REQUIRED_FRONT_MATTER_FIELDS = {
     "signals",
     "resources",
     "post_incident_report",
+    "generated_runbook",
 }
 REQUIRED_SECTIONS = {
     "Summary",
