@@ -328,7 +328,7 @@ class MarkdownRecordStore:
             )
             decision = request.decision.lower()
             decision_time = request.decision_at or request.requested_at
-            if request.action == OPERATIONS_REMEDIATION_APPROVAL_ACTION:
+            if is_remediation_approval_action(request.action):
                 if decision == "approved":
                     metadata["status"] = "mitigating"
                     message = (
@@ -750,6 +750,12 @@ def file_safe_timestamp(timestamp: str) -> str:
     return timestamp.replace(":", "-")
 
 
+def is_remediation_approval_action(action: str) -> bool:
+    return action == OPERATIONS_REMEDIATION_APPROVAL_ACTION or action.endswith(
+        "-remediation-plan"
+    )
+
+
 def split_front_matter(markdown: str) -> tuple[dict, str]:
     if not markdown.startswith("---\n"):
         raise ValueError("record is missing front matter")
@@ -906,7 +912,7 @@ def render_runbook(
         "",
         "## Overview",
         "",
-        f"- Source incident: `{metadata.get('id', '')}`",
+        f"- Source incident: [{metadata.get('id', '')}](/incidents/{metadata.get('id', '')})",
         f"- Affected service: {metadata.get('affected_service', '')}",
         f"- Severity: {metadata.get('severity', '')}",
         f"- Owner: {format_owner(metadata.get('ownership'))}",
@@ -948,7 +954,7 @@ def render_runbook(
         "",
         "## Source Incident",
         "",
-        f"- Incident record: `{metadata.get('id', '')}.md`",
+        f"- Incident record: [{metadata.get('id', '')}](/incidents/{metadata.get('id', '')})",
         "- This runbook was generated from incident evidence and remains advisory until human approval.",
         "- Executable commands are hints for future recovery workflows and must pass normal approval gates before execution.",
         "",

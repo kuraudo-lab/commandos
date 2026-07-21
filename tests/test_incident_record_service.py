@@ -31,12 +31,16 @@ def validate_record(path: Path, require_full_lifecycle: bool) -> list[str]:
 
 
 def seed_records(records_dir: Path, reports_dir: Path) -> None:
+    seed_records_with_reset(records_dir, reports_dir, reset=True)
+
+
+def seed_records_with_reset(records_dir: Path, reports_dir: Path, reset: bool) -> None:
     script_path = Path(__file__).parents[1] / "scripts" / "seed-incident-records.py"
     spec = importlib.util.spec_from_file_location("seed_incident_records", script_path)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.seed(records_dir, reports_dir, reset=True)
+    module.seed(records_dir, reports_dir, reset=reset)
 
 
 def create_payload() -> dict:
@@ -301,6 +305,42 @@ def test_operations_approval_auto_dispatches_or_blocks(tmp_path: Path) -> None:
     assert "Human rejected the operations remediation proposal." in rejected_record["markdown"]
 
 
+def test_specific_remediation_approval_preserves_and_extends_timeline(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+    client.post(
+        f"/incidents/{incident_id}/timeline",
+        json={
+            "timestamp": "2026-07-13T12:01:00Z",
+            "role": "operations_lead",
+            "status": "triaging",
+            "text": "Confirmed no endpoints before remediation approval.",
+        },
+    )
+    before = client.get(f"/incidents/{incident_id}").json()["markdown"]
+    assert "Confirmed no endpoints before remediation approval." in before
+
+    response = client.post(
+        f"/incidents/{incident_id}/approvals",
+        json={
+            "requested_at": "2026-07-13T12:03:00Z",
+            "requested_by": "incident_commander",
+            "action": "frontend-selector-remediation-plan",
+            "approver": "human_operator",
+            "decision_at": "2026-07-13T12:04:00Z",
+            "decision": "approved",
+            "notes": "Approved from test.",
+        },
+    )
+
+    assert response.status_code == 200
+    record = client.get(f"/incidents/{incident_id}").json()
+    assert record["metadata"]["status"] == "mitigating"
+    assert "Confirmed no endpoints before remediation approval." in record["markdown"]
+    assert "Assigned approved remediation to operations_lead for execution." in record["markdown"]
+    assert record["markdown"].count("## Timeline") == 1
+
+
 def test_resolve_approval_marks_incident_resolved_and_closed(tmp_path: Path) -> None:
     client = make_client(tmp_path)
     incident_id = create_incident(client)
@@ -481,6 +521,8 @@ def test_generate_runbook_reviews_comments_refresh_diff_and_download(tmp_path: P
     assert "kubectl patch service frontend-proxy -n otel-demo" in generated["markdown"]
     assert "kubectl delete pod frontend -n otel-demo" not in generated["markdown"]
     assert "must pass normal approval gates" in generated["markdown"]
+    assert f"- Source incident: [{incident_id}](/incidents/{incident_id})" in generated["markdown"]
+    assert f"- Incident record: [{incident_id}](/incidents/{incident_id})" in generated["markdown"]
     assert generated["record"]["metadata"]["generated_runbook"]["path"] == generated["runbook_path"]
     assert generated["record"]["metadata"]["generated_runbook"]["review_state"] == "candidate"
     assert f"- Runbook (candidate): `{generated['runbook_path']}`" in generated["record"]["markdown"]
@@ -664,6 +706,20 @@ def test_seeded_mock_records_are_available_from_record_service(tmp_path: Path) -
     report_response = client.get(f"/reports/{record['metadata']['post_incident_report']}")
     assert report_response.status_code == 200
     assert "Cart Redis Unavailable" in report_response.text
+
+
+def test_seed_without_reset_preserves_existing_incident_records(tmp_path: Path) -> None:
+    records_dir = tmp_path / "incidents"
+    reports_dir = tmp_path / "reports"
+    seed_records_with_reset(records_dir, reports_dir, reset=True)
+    active_path = records_dir / "2026-07-16T09-00-00Z-frontend-service-selector-invalid.md"
+    original = active_path.read_text(encoding="utf-8")
+    marker = "\n<!-- operator note that must survive non-reset seeding -->\n"
+    active_path.write_text(original + marker, encoding="utf-8")
+
+    seed_records_with_reset(records_dir, reports_dir, reset=False)
+
+    assert active_path.read_text(encoding="utf-8").endswith(marker)
 
 
 def test_local_storage_paths_live_under_data_incident_state() -> None:

@@ -65,6 +65,31 @@ wait_for_url() {
   fail "$label did not become available at $url"
 }
 
+wait_for_http_response() {
+  url="$1"
+  label="$2"
+  attempts=30
+
+  i=1
+  last_status="000"
+  while [ "$i" -le "$attempts" ]; do
+    status="$(curl -s -o /dev/null -w '%{http_code}' "$url" || true)"
+    last_status="$status"
+    if [ "$status" != "000" ]; then
+      if [ "$status" = "200" ]; then
+        log "ok: $label is available at $url"
+      else
+        log "warn: $label port-forward is active at $url but returned HTTP $status"
+      fi
+      return
+    fi
+    sleep 1
+    i=$((i + 1))
+  done
+
+  fail "$label port-forward did not accept HTTP requests at $url; last status $last_status"
+}
+
 require_cmd kubectl
 require_cmd curl
 
@@ -76,7 +101,7 @@ start_port_forward demo "$APP_NAMESPACE" frontend-proxy "8080:8080"
 start_port_forward grafana "$OBS_NAMESPACE" observability-grafana "3000:80"
 start_port_forward prometheus "$OBS_NAMESPACE" observability-prometheus-server "9090:80"
 
-wait_for_url "http://127.0.0.1:8080/" "Demo app"
+wait_for_http_response "http://127.0.0.1:8080/" "Demo app"
 wait_for_url "http://127.0.0.1:3000/api/health" "Grafana"
 wait_for_url "http://127.0.0.1:9090/-/ready" "Prometheus"
 

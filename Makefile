@@ -22,6 +22,7 @@ MINIKUBE_NO_PROXY ?= localhost,127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.
 HOST_HTTP_PROXY ?=
 HOST_HTTPS_PROXY ?= $(HOST_HTTP_PROXY)
 HOST_NO_PROXY ?= localhost,127.0.0.1,::1
+RESET_SEED ?= 0
 
 APP_NAMESPACE ?= otel-demo
 OBS_NAMESPACE ?= observability
@@ -65,6 +66,7 @@ MINIKUBE_HTTPS_PROXY_ARGS := $(if $(MINIKUBE_HTTPS_PROXY),--docker-env HTTPS_PRO
 MINIKUBE_NO_PROXY_ARGS := $(if $(MINIKUBE_HTTP_PROXY),--docker-env NO_PROXY=$(MINIKUBE_NO_PROXY) --docker-env no_proxy=$(MINIKUBE_NO_PROXY),)
 MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) $(MINIKUBE_NO_PROXY_ARGS)
 HOST_PROXY_ENV := $(if $(HOST_HTTP_PROXY),HTTP_PROXY=$(HOST_HTTP_PROXY) http_proxy=$(HOST_HTTP_PROXY) HTTPS_PROXY=$(HOST_HTTPS_PROXY) https_proxy=$(HOST_HTTPS_PROXY) NO_PROXY=$(HOST_NO_PROXY) no_proxy=$(HOST_NO_PROXY),)
+SEED_RESET_ARG := $(if $(filter 1 true yes,$(RESET_SEED)),--reset,)
 
 .PHONY: help local cloud up down destroy status verify ports serve agents test validate tools seed \
 	_check-local-tools _check-driver-tools _check-helm-tools _helm-repos \
@@ -85,6 +87,7 @@ help:
 	@echo "  make ports local   Forward demo app and Grafana"
 	@echo "  make serve local   Run local record API and React UI"
 	@echo "  make agents local  Run the local incident orchestrator agent loop"
+	@echo "  make seed local RESET_SEED=1  Reset and reseed local incident records"
 	@echo "  make test          Run unit tests"
 	@echo "  make validate      Run config, record-format, Python, and UI build checks"
 	@echo ""
@@ -143,7 +146,6 @@ _up-local: _tools-local _helm-repos
 	$(MAKE) _verify-local
 	cd agents/web_ui && npm install
 	cd agents/web_ui && npm run build
-	$(MAKE) _seed-local
 
 _down-local:
 	@if command -v minikube >/dev/null; then \
@@ -196,7 +198,7 @@ _tools-local:
 	./scripts/install-helm.sh
 
 _seed-local:
-	PYTHONPATH=. uv run python scripts/seed-incident-records.py --config agents/config/local.yaml --reset
+	PYTHONPATH=. uv run python scripts/seed-incident-records.py --config agents/config/local.yaml $(SEED_RESET_ARG)
 
 _agents-local: _check-local-tools
 	PYTHONPATH=. uv run python -m agents.orchestrator agent --config agents/config/local.yaml --prometheus-url $${PROMETHEUS_URL:-http://127.0.0.1:9090} --record-service-url http://127.0.0.1:8090

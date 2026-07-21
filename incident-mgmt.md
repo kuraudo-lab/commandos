@@ -38,7 +38,9 @@ This command runs the local setup as a single ordered pipeline:
    observability stack.
 7. Runs the demo and observability smoke checks.
 8. Installs and builds the incident management React UI.
-9. Seeds local incident records for the record service and UI.
+
+`make up local` does not create or reset incident records. To add local demo
+records explicitly, run `make seed local`.
 
 After `make up local` succeeds, use separate terminals for foreground demo
 processes.
@@ -79,7 +81,7 @@ To tear down the local demo environment:
 make down local
 ```
 
-`make down local` deletes the minikube profile and removes local seeded incident
+`make down local` stops the minikube profile. It does not remove local incident
 state.
 
 ## Requirements

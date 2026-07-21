@@ -35,5 +35,5 @@ Current UI scope:
 - Highlights pending approvals and can append approve/reject decisions.
 - Can create manual incidents.
 - Can close or reopen incidents.
-- Uses seeded Markdown records from `make seed local` or `make up local` for
-  local demos.
+- Uses existing Markdown incident records. Run `make seed local` only when you
+  explicitly want to add demo records.

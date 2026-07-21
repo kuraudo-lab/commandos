@@ -5,10 +5,21 @@ import {
   CircleDot,
   Download,
   FileText,
+  MessageSquare,
   RefreshCw,
   ShieldAlert,
   X,
 } from "lucide-react";
+import { commentsForAnchor, parseMarkdownBlocks } from "./markdown";
+import { keepLoadedReportForRecord, type LoadedReport } from "./reportState";
+import {
+  incidentIdFromRunbookPath,
+  pathForRoute,
+  routeFromLocation,
+  type DetailTab,
+  type UiRoute,
+  type ViewMode,
+} from "./routes";
 import "./styles.css";
 
 const AUTO_REFRESH_OPTIONS = [
@@ -66,12 +77,6 @@ type ParsedRecord = {
   evidence: Array<Record<string, string>>;
   communications: Array<Record<string, string>>;
 };
-
-type MarkdownBlock =
-  | { type: "heading"; level: number; text: string }
-  | { type: "list"; items: string[] }
-  | { type: "table"; rows: string[][] }
-  | { type: "paragraph"; text: string };
 
 const api = {
   async list(status: string): Promise<{ incidents: IncidentSummary[] }> {
@@ -165,28 +170,57 @@ async function loadRunbookFromRecord(record: IncidentRecord): Promise<RunbookRes
 }
 
 function App() {
-  const [filter, setFilter] = useState("active");
+  const [initialRoute] = useState(() => routeFromLocation(window.location.pathname, window.location.search));
+  const [resource, setResource] = useState<UiRoute["resource"]>(initialRoute.resource);
+  const [filter, setFilter] = useState(initialRoute.filter);
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialRoute.selectedId);
+  const [selectedRunbookPath, setSelectedRunbookPath] = useState<string | null>(
+    initialRoute.selectedRunbookPath,
+  );
   const [record, setRecord] = useState<IncidentRecord | null>(null);
-  const [report, setReport] = useState("");
+  const [report, setReport] = useState<LoadedReport | null>(null);
   const [runbook, setRunbook] = useState<RunbookResponse | null>(null);
   const [error, setError] = useState("");
   const [isManualOpen, setManualOpen] = useState(false);
   const [autoRefreshMs, setAutoRefreshMs] = useState(30_000);
-  const [viewMode, setViewMode] = useState<"internal" | "public">("internal");
+  const [viewMode, setViewMode] = useState<ViewMode>(initialRoute.viewMode);
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialRoute.tab);
   const [isGeneratingReport, setGeneratingReport] = useState(false);
   const [isGeneratingRunbook, setGeneratingRunbook] = useState(false);
+
+  function applyRoute(route: UiRoute) {
+    setResource(route.resource);
+    setFilter(route.filter);
+    setSelectedId(route.selectedId);
+    setSelectedRunbookPath(route.selectedRunbookPath);
+    setViewMode(route.viewMode);
+    setActiveTab(route.tab);
+  }
+
+  function navigate(next: Partial<UiRoute>) {
+    const route: UiRoute = {
+      resource,
+      filter,
+      selectedId,
+      selectedRunbookPath,
+      tab: activeTab,
+      viewMode,
+      ...next,
+    };
+    applyRoute(route);
+    window.history.pushState(null, "", pathForRoute(route));
+  }
 
   async function loadList(nextFilter = filter) {
     setError("");
     const data = await api.list(nextFilter);
     setIncidents(data.incidents);
-    if (!selectedId && data.incidents.length > 0) {
-      setSelectedId(data.incidents[0].id);
+    if (resource === "incidents" && !selectedId && data.incidents.length > 0) {
+      navigate({ filter: nextFilter, selectedId: data.incidents[0].id });
     }
-    if (selectedId && !data.incidents.some((item) => item.id === selectedId)) {
-      setSelectedId(data.incidents[0]?.id ?? null);
+    if (resource === "incidents" && selectedId && !data.incidents.some((item) => item.id === selectedId)) {
+      navigate({ filter: nextFilter, selectedId: data.incidents[0]?.id ?? null });
     }
   }
 
@@ -198,8 +232,25 @@ function App() {
     setError("");
     const data = await api.get(id);
     setRecord(data);
-    setReport("");
+    setReport((current) => keepLoadedReportForRecord(current, data));
     setRunbook(await loadRunbookFromRecord(data));
+  }
+
+  async function loadSelectedRunbook(path = selectedRunbookPath) {
+    if (!path) {
+      setRunbook(null);
+      return;
+    }
+    setError("");
+    const incidentId = incidentIdFromRunbookPath(path);
+    if (!incidentId) {
+      throw new Error(`cannot derive source incident from runbook path: ${path}`);
+    }
+    const [data, payload] = await Promise.all([api.get(incidentId), api.getRunbookPayload(incidentId)]);
+    setRecord(data);
+    setSelectedId(incidentId);
+    setReport((current) => keepLoadedReportForRecord(current, data));
+    setRunbook(payload);
   }
 
   useEffect(() => {
@@ -207,12 +258,26 @@ function App() {
   }, [filter]);
 
   useEffect(() => {
-    loadRecord().catch((err: Error) => setError(err.message));
-  }, [selectedId]);
+    if (resource === "runbooks") {
+      loadSelectedRunbook().catch((err: Error) => setError(err.message));
+    } else {
+      loadRecord().catch((err: Error) => setError(err.message));
+    }
+  }, [resource, selectedId, selectedRunbookPath]);
+
+  useEffect(() => {
+    const onPopState = () => applyRoute(routeFromLocation(window.location.pathname, window.location.search));
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   async function refreshAll() {
     await loadList();
-    await loadRecord();
+    if (resource === "runbooks") {
+      await loadSelectedRunbook();
+    } else {
+      await loadRecord();
+    }
   }
 
   useEffect(() => {
@@ -245,9 +310,18 @@ function App() {
               {(["internal", "public"] as const).map((mode) => (
                 <button
                   key={mode}
-                  onClick={() => setViewMode(mode)}
+                  onClick={() =>
+                    navigate({
+                      resource: "incidents",
+                      selectedRunbookPath: null,
+                      viewMode: mode,
+                      tab: "activity",
+                    })
+                  }
                   className={`rounded px-3 py-1.5 text-sm capitalize ${
-                    viewMode === mode ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                    resource === "incidents" && viewMode === mode
+                      ? "bg-zinc-950 text-white"
+                      : "text-zinc-600 hover:bg-zinc-100"
                   }`}
                 >
                   {mode}
@@ -287,7 +361,7 @@ function App() {
             {["active", "closed", "all"].map((item) => (
               <button
                 key={item}
-                onClick={() => setFilter(item)}
+                onClick={() => navigate({ filter: item })}
                 className={`flex-1 rounded px-3 py-2 text-sm capitalize ${
                   filter === item ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
                 }`}
@@ -300,9 +374,17 @@ function App() {
             {incidents.map((incident) => (
               <button
                 key={incident.id}
-                onClick={() => setSelectedId(incident.id)}
+                onClick={() =>
+                  navigate({
+                    resource: "incidents",
+                    selectedId: incident.id,
+                    selectedRunbookPath: null,
+                    tab: "activity",
+                    viewMode: "internal",
+                  })
+                }
                 className={`w-full rounded-md border p-3 text-left ${
-                  selectedId === incident.id
+                  resource === "incidents" && selectedId === incident.id
                     ? "border-zinc-950 bg-white shadow-sm"
                     : "border-zinc-300 bg-white hover:border-zinc-500"
                 }`}
@@ -334,7 +416,64 @@ function App() {
               {error}
             </div>
           )}
-          {record ? (
+          {resource === "runbooks" ? (
+            <RunbookResourcePage
+              record={record}
+              runbook={runbook}
+              runbookPath={selectedRunbookPath}
+              isGeneratingRunbook={isGeneratingRunbook}
+              onGenerate={async () => {
+                if (!record) return;
+                setGeneratingRunbook(true);
+                try {
+                  const generated = await api.generateRunbook(record.id);
+                  setRecord(generated.record);
+                  setRunbook(generated);
+                  setSelectedRunbookPath(generated.runbook_path);
+                  window.history.replaceState(
+                    null,
+                    "",
+                    pathForRoute({
+                      resource: "runbooks",
+                      filter,
+                      selectedId: record.id,
+                      selectedRunbookPath: generated.runbook_path,
+                      tab: "runbook",
+                      viewMode: "internal",
+                    }),
+                  );
+                  await loadList();
+                } finally {
+                  setGeneratingRunbook(false);
+                }
+              }}
+              onComment={async (anchor, text) => {
+                if (!record) return;
+                const updated = await api.commentRunbook(record.id, {
+                  anchor,
+                  text,
+                  author: "human_operator",
+                  created_at: now(),
+                });
+                setRecord(updated.record);
+                setRunbook(updated);
+              }}
+              onApprove={async () => {
+                if (!record) return;
+                const updated = await api.approveRunbook(record.id);
+                setRecord(updated.record);
+                setRunbook(updated);
+                await loadList();
+              }}
+              onRequestChanges={async () => {
+                if (!record) return;
+                const updated = await api.requestRunbookChanges(record.id);
+                setRecord(updated.record);
+                setRunbook(updated);
+                await loadList();
+              }}
+            />
+          ) : record ? (
             viewMode === "public" ? (
               <PublicStatusPage record={record} parsed={parsed} />
             ) : (
@@ -342,24 +481,59 @@ function App() {
                 record={record}
                 parsed={parsed}
                 pendingApprovals={pendingApprovals}
-                report={report}
+                report={report?.markdown ?? ""}
                 runbook={runbook}
+                activeTab={activeTab}
                 isGeneratingReport={isGeneratingReport}
                 isGeneratingRunbook={isGeneratingRunbook}
+                onTab={(tab) =>
+                  navigate({
+                    resource: "incidents",
+                    selectedId: record.id,
+                    selectedRunbookPath: null,
+                    tab,
+                    viewMode: "internal",
+                  })
+                }
+                onOpenRunbook={(path) =>
+                  navigate({
+                    resource: "runbooks",
+                    selectedId: record.id,
+                    selectedRunbookPath: path,
+                    tab: "runbook",
+                    viewMode: "internal",
+                  })
+                }
                 onGenerateReport={async () => {
                   setGeneratingReport(true);
                   try {
                     const generated = await api.generatePostmortem(record.id);
                     setRecord(generated.record);
-                    setReport(generated.markdown);
+                    setReport({
+                      incidentId: record.id,
+                      path: generated.report_path,
+                      markdown: generated.markdown,
+                    });
+                    navigate({
+                      resource: "incidents",
+                      selectedId: record.id,
+                      selectedRunbookPath: null,
+                      tab: "postmortem",
+                      viewMode: "internal",
+                    });
                     await loadList();
                   } finally {
                     setGeneratingReport(false);
                   }
                 }}
                 onReport={async () => {
-                  if (!metadata.post_incident_report) return;
-                  setReport(await api.report(metadata.post_incident_report));
+                  const reportPath = String(metadata.post_incident_report || "");
+                  if (!reportPath) return;
+                  setReport({
+                    incidentId: record.id,
+                    path: reportPath,
+                    markdown: await api.report(reportPath),
+                  });
                 }}
                 onGenerateRunbook={async () => {
                   setGeneratingRunbook(true);
@@ -367,6 +541,13 @@ function App() {
                     const generated = await api.generateRunbook(record.id);
                     setRecord(generated.record);
                     setRunbook(generated);
+                    navigate({
+                      resource: "runbooks",
+                      selectedId: record.id,
+                      selectedRunbookPath: generated.runbook_path,
+                      tab: "runbook",
+                      viewMode: "internal",
+                    });
                     await loadList();
                   } finally {
                     setGeneratingRunbook(false);
@@ -457,7 +638,14 @@ function App() {
             const created = await api.post("/incidents", payload);
             setManualOpen(false);
             await loadList("all");
-            setSelectedId(created.id);
+            navigate({
+              resource: "incidents",
+              filter: "all",
+              selectedId: created.id,
+              selectedRunbookPath: null,
+              tab: "activity",
+              viewMode: "internal",
+            });
           }}
         />
       )}
@@ -471,8 +659,11 @@ function IncidentDetail({
   pendingApprovals,
   report,
   runbook,
+  activeTab,
   isGeneratingReport,
   isGeneratingRunbook,
+  onTab,
+  onOpenRunbook,
   onGenerateReport,
   onReport,
   onGenerateRunbook,
@@ -490,8 +681,11 @@ function IncidentDetail({
   pendingApprovals: Array<Record<string, string>>;
   report: string;
   runbook: RunbookResponse | null;
+  activeTab: DetailTab;
   isGeneratingReport: boolean;
   isGeneratingRunbook: boolean;
+  onTab: (tab: DetailTab) => void;
+  onOpenRunbook: (path: string) => void;
   onGenerateReport: () => Promise<void>;
   onReport: () => Promise<void>;
   onGenerateRunbook: () => Promise<void>;
@@ -511,7 +705,6 @@ function IncidentDetail({
   const runbookPath = String(runbookInfo?.path || "");
   const hasPostmortemReport = Boolean(reportPath);
   const hasRunbook = Boolean(runbookPath);
-  const [activeTab, setActiveTab] = useState<"activity" | "postmortem" | "runbook">("activity");
   const visibleTab =
     activeTab === "postmortem" && !hasPostmortemReport
       ? "activity"
@@ -520,7 +713,7 @@ function IncidentDetail({
         : activeTab;
 
   async function openPostmortemTab() {
-    setActiveTab("postmortem");
+    onTab("postmortem");
     if (reportPath && !report) {
       await onReport();
     }
@@ -528,19 +721,17 @@ function IncidentDetail({
 
   async function generateReport() {
     await onGenerateReport();
-    setActiveTab("postmortem");
   }
 
   async function openRunbookTab() {
-    setActiveTab("runbook");
     if (runbookPath && !runbook?.markdown) {
       await onRunbook();
     }
+    onOpenRunbook(runbookPath);
   }
 
   async function generateRunbook() {
     await onGenerateRunbook();
-    setActiveTab("runbook");
   }
 
   return (
@@ -595,7 +786,7 @@ function IncidentDetail({
       {(hasPostmortemReport || hasRunbook) && (
         <div className="flex rounded-md border border-zinc-300 bg-white p-1">
           <button
-            onClick={() => setActiveTab("activity")}
+            onClick={() => onTab("activity")}
             className={`flex-1 rounded px-3 py-2 text-sm font-medium ${
               visibleTab === "activity" ? "bg-zinc-950 text-white" : "text-zinc-600 hover:bg-zinc-100"
             }`}
@@ -748,6 +939,77 @@ function IncidentDetail({
   );
 }
 
+function RunbookResourcePage({
+  record,
+  runbook,
+  runbookPath,
+  isGeneratingRunbook,
+  onGenerate,
+  onComment,
+  onApprove,
+  onRequestChanges,
+}: {
+  record: IncidentRecord | null;
+  runbook: RunbookResponse | null;
+  runbookPath: string | null;
+  isGeneratingRunbook: boolean;
+  onGenerate: () => Promise<void>;
+  onComment: (anchor: string, text: string) => Promise<void>;
+  onApprove: () => Promise<void>;
+  onRequestChanges: () => Promise<void>;
+}) {
+  const metadata = record?.metadata ?? {};
+  const canGenerate = metadata.status === "resolved" || metadata.status === "closed";
+  return (
+    <div className="space-y-4">
+      <Panel>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="mb-2 text-sm font-medium text-zinc-500">Runbook</div>
+            <h2 className="break-words text-xl font-semibold">
+              {runbook?.runbook_path || runbookPath || "Runbook"}
+            </h2>
+            {record && (
+              <p className="mt-1 text-sm text-zinc-500">
+                Source incident{" "}
+                <a className="font-medium text-zinc-950 underline" href={`/incidents/${record.id}`}>
+                  {record.id}
+                </a>
+              </p>
+            )}
+          </div>
+          {runbook?.runbook_path && (
+            <a
+              className="inline-flex items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-950 hover:bg-zinc-50"
+              href={`/api/runbooks/${runbook.runbook_path}`}
+              download
+            >
+              <Download className="h-4 w-4" /> Download Markdown
+            </a>
+          )}
+        </div>
+      </Panel>
+
+      {runbook || record ? (
+        <RunbookPanel
+          runbook={runbook}
+          runbookInfo={record?.metadata.generated_runbook || null}
+          canGenerate={canGenerate}
+          isGenerating={isGeneratingRunbook}
+          onGenerate={onGenerate}
+          onComment={onComment}
+          onApprove={onApprove}
+          onRequestChanges={onRequestChanges}
+        />
+      ) : (
+        <div className="rounded-md border border-dashed border-zinc-300 bg-white p-8 text-center text-sm text-zinc-500">
+          Runbook not loaded.
+        </div>
+      )}
+    </div>
+  );
+}
+
 function RunbookPanel({
   runbook,
   runbookInfo,
@@ -767,8 +1029,6 @@ function RunbookPanel({
   onApprove: () => Promise<void>;
   onRequestChanges: () => Promise<void>;
 }) {
-  const [anchor, setAnchor] = useState("Recovery Steps");
-  const [comment, setComment] = useState("");
   const state = runbook?.review_state || runbookInfo?.review_state || "candidate";
   const path = runbook?.runbook_path || runbookInfo?.path || "";
   const pendingPath = runbook?.pending_path || runbookInfo?.pending_path || "";
@@ -821,23 +1081,6 @@ function RunbookPanel({
         </div>
       )}
 
-      <div className="mb-4 grid gap-3 rounded-md border border-zinc-200 bg-zinc-50 p-3 md:grid-cols-[220px_1fr_auto]">
-        <Field label="Comment anchor" value={anchor} onChange={setAnchor} />
-        <Field label="Inline comment" value={comment} onChange={setComment} />
-        <div className="flex items-end">
-          <Button
-            variant="outline"
-            onClick={() => {
-              if (!comment.trim()) return;
-              onComment(anchor, comment).then(() => setComment(""));
-            }}
-            disabled={!path}
-          >
-            Add comment
-          </Button>
-        </div>
-      </div>
-
       {runbook?.comments && runbook.comments.length > 0 && (
         <div className="mb-4 grid gap-2">
           {runbook.comments.map((item) => (
@@ -854,7 +1097,11 @@ function RunbookPanel({
       )}
 
       {runbook?.markdown ? (
-          <MarkdownReport markdown={runbook.markdown} comments={runbook.comments} />
+          <MarkdownReport
+            markdown={runbook.markdown}
+            comments={runbook.comments}
+            onComment={path ? onComment : undefined}
+          />
       ) : (
         <div className="rounded-md border border-dashed border-zinc-300 bg-white p-4 text-sm text-zinc-500">
           Generate or open a runbook to review it.
@@ -1078,7 +1325,15 @@ function TablePanel({ title, rows }: { title: string; rows: Array<Record<string,
   );
 }
 
-function MarkdownReport({ markdown, comments = [] }: { markdown: string; comments?: RunbookComment[] }) {
+function MarkdownReport({
+  markdown,
+  comments = [],
+  onComment,
+}: {
+  markdown: string;
+  comments?: RunbookComment[];
+  onComment?: (anchor: string, text: string) => Promise<void>;
+}) {
   const blocks = parseMarkdownBlocks(markdown);
   return (
     <article className="min-h-[28rem] rounded-md border border-zinc-200 bg-zinc-50 p-5 text-sm text-zinc-800">
@@ -1089,9 +1344,12 @@ function MarkdownReport({ markdown, comments = [] }: { markdown: string; comment
             if (block.level === 1) {
               return (
                 <React.Fragment key={index}>
-                  <h1 className="border-b border-zinc-300 pb-3 text-2xl font-semibold text-zinc-950">
-                    {renderInlineMarkdown(block.text)}
-                  </h1>
+                  <div className="group flex items-start gap-2 border-b border-zinc-300 pb-3">
+                    <h1 className="min-w-0 flex-1 text-2xl font-semibold text-zinc-950">
+                      {renderInlineMarkdown(block.text)}
+                    </h1>
+                    <AnchorButton anchor={block.text} onComment={onComment} />
+                  </div>
                   <InlineComments comments={anchoredComments} />
                 </React.Fragment>
               );
@@ -1099,40 +1357,68 @@ function MarkdownReport({ markdown, comments = [] }: { markdown: string; comment
             if (block.level === 2) {
               return (
                 <React.Fragment key={index}>
-                  <h2 className="pt-2 text-lg font-semibold text-zinc-950">
-                    {renderInlineMarkdown(block.text)}
-                  </h2>
+                  <div className="group flex items-start gap-2 pt-2">
+                    <h2 className="min-w-0 flex-1 text-lg font-semibold text-zinc-950">
+                      {renderInlineMarkdown(block.text)}
+                    </h2>
+                    <AnchorButton anchor={block.text} onComment={onComment} />
+                  </div>
                   <InlineComments comments={anchoredComments} />
                 </React.Fragment>
               );
             }
             return (
               <React.Fragment key={index}>
-                <h3 className="text-sm font-semibold uppercase tracking-wide text-zinc-500">
-                  {renderInlineMarkdown(block.text)}
-                </h3>
+                <div className="group flex items-start gap-2">
+                  <h3 className="min-w-0 flex-1 text-sm font-semibold uppercase tracking-wide text-zinc-500">
+                    {renderInlineMarkdown(block.text)}
+                  </h3>
+                  <AnchorButton anchor={block.text} onComment={onComment} />
+                </div>
                 <InlineComments comments={anchoredComments} />
               </React.Fragment>
             );
           }
           if (block.type === "list") {
+            const ListTag = block.ordered ? "ol" : "ul";
             return (
-              <ul key={index} className="space-y-1 pl-5">
+              <ListTag key={index} className="space-y-1 pl-5">
                 {block.items.map((item, itemIndex) => (
-                  <li key={itemIndex} className="list-disc leading-6">
-                    {renderInlineMarkdown(item)}
+                  <li
+                    key={itemIndex}
+                    className={`${block.ordered ? "list-decimal" : "list-disc"} leading-6`}
+                  >
+                    <div className="group flex items-start gap-2">
+                      <span className="min-w-0 flex-1">{renderInlineMarkdown(item)}</span>
+                      <AnchorButton anchor={item} onComment={onComment} />
+                    </div>
+                    <InlineComments comments={commentsForAnchor(comments, item)} />
                   </li>
                 ))}
-              </ul>
+              </ListTag>
             );
           }
           if (block.type === "table") {
-            return <MarkdownTable key={index} rows={block.rows} />;
+            return (
+              <MarkdownTable
+                key={index}
+                rows={block.rows}
+                comments={comments}
+                onComment={onComment}
+              />
+            );
           }
+          const anchoredComments = commentsForAnchor(comments, block.text);
           return (
-            <p key={index} className="leading-6">
-              {renderInlineMarkdown(block.text)}
-            </p>
+            <React.Fragment key={index}>
+              <div className="group flex items-start gap-2">
+                <p className="min-w-0 flex-1 leading-6">
+                  {renderInlineMarkdown(block.text)}
+                </p>
+                <AnchorButton anchor={block.text} onComment={onComment} />
+              </div>
+              <InlineComments comments={anchoredComments} />
+            </React.Fragment>
           );
         })}
       </div>
@@ -1158,16 +1444,73 @@ function InlineComments({ comments }: { comments: RunbookComment[] }) {
   );
 }
 
-function commentsForAnchor(comments: RunbookComment[], heading: string) {
-  const normalizedHeading = normalizeAnchor(heading);
-  return comments.filter((comment) => normalizeAnchor(comment.anchor) === normalizedHeading);
+function AnchorButton({
+  anchor,
+  onComment,
+}: {
+  anchor: string;
+  onComment?: (anchor: string, text: string) => Promise<void>;
+}) {
+  const [isOpen, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [isSaving, setSaving] = useState(false);
+  if (!onComment) return null;
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded border border-zinc-300 bg-white text-zinc-500 opacity-0 hover:bg-zinc-100 hover:text-zinc-950 focus:opacity-100 group-hover:opacity-100"
+        onClick={() => setOpen((current) => !current)}
+        title="Comment on this line"
+        aria-label="Comment on this line"
+      >
+        <MessageSquare className="h-3.5 w-3.5" />
+      </button>
+      {isOpen && (
+        <div className="absolute right-0 top-8 z-10 w-80 rounded-md border border-zinc-300 bg-white p-3 shadow-xl">
+          <div className="mb-2 truncate text-xs font-medium text-zinc-500">{anchor}</div>
+          <textarea
+            className="min-h-24 w-full rounded-md border border-zinc-300 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            autoFocus
+          />
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setOpen(false)} disabled={isSaving}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => {
+                const comment = text.trim();
+                if (!comment) return;
+                setSaving(true);
+                onComment(anchor, comment)
+                  .then(() => {
+                    setText("");
+                    setOpen(false);
+                  })
+                  .finally(() => setSaving(false));
+              }}
+              disabled={isSaving || !text.trim()}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
-function normalizeAnchor(value: string) {
-  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-}
-
-function MarkdownTable({ rows }: { rows: string[][] }) {
+function MarkdownTable({
+  rows,
+  comments = [],
+  onComment,
+}: {
+  rows: string[][];
+  comments?: RunbookComment[];
+  onComment?: (anchor: string, text: string) => Promise<void>;
+}) {
   if (rows.length < 2) return null;
   const [headers, , ...bodyRows] = rows;
   return (
@@ -1183,15 +1526,33 @@ function MarkdownTable({ rows }: { rows: string[][] }) {
           </tr>
         </thead>
         <tbody>
-          {bodyRows.map((row, rowIndex) => (
-            <tr key={rowIndex} className="border-b border-zinc-200 last:border-b-0">
-              {headers.map((_, cellIndex) => (
-                <td key={cellIndex} className="max-w-96 px-3 py-2 align-top leading-6">
-                  {renderInlineMarkdown(row[cellIndex] || "")}
-                </td>
-              ))}
-            </tr>
-          ))}
+          {bodyRows.map((row, rowIndex) => {
+            const rowAnchor = row.join(" | ");
+            const rowComments = commentsForAnchor(comments, rowAnchor);
+            return (
+              <React.Fragment key={rowIndex}>
+                <tr className="group border-b border-zinc-200 last:border-b-0">
+                  {headers.map((_, cellIndex) => (
+                    <td key={cellIndex} className="max-w-96 px-3 py-2 align-top leading-6">
+                      {renderInlineMarkdown(row[cellIndex] || "")}
+                    </td>
+                  ))}
+                  {onComment && (
+                    <td className="w-10 px-2 py-2 align-top">
+                      <AnchorButton anchor={rowAnchor} onComment={onComment} />
+                    </td>
+                  )}
+                </tr>
+                {rowComments.length > 0 && (
+                  <tr>
+                    <td colSpan={headers.length + (onComment ? 1 : 0)} className="px-3 py-2">
+                      <InlineComments comments={rowComments} />
+                    </td>
+                  </tr>
+                )}
+              </React.Fragment>
+            );
+          })}
         </tbody>
       </table>
     </div>
@@ -1281,69 +1642,9 @@ function parseTable(text: string) {
     .map((row) => Object.fromEntries(headers.map((header, index) => [header, row[index] || ""])));
 }
 
-function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
-  const blocks: MarkdownBlock[] = [];
-  const lines = markdown.split("\n");
-  let index = 0;
-  while (index < lines.length) {
-    const line = lines[index].trim();
-    if (!line) {
-      index += 1;
-      continue;
-    }
-
-    const heading = line.match(/^(#{1,3})\s+(.+)$/);
-    if (heading) {
-      blocks.push({ type: "heading", level: heading[1].length, text: heading[2] });
-      index += 1;
-      continue;
-    }
-
-    if (line.startsWith("- ")) {
-      const items: string[] = [];
-      while (index < lines.length && lines[index].trim().startsWith("- ")) {
-        items.push(lines[index].trim().slice(2));
-        index += 1;
-      }
-      blocks.push({ type: "list", items });
-      continue;
-    }
-
-    if (line.startsWith("|")) {
-      const rows: string[][] = [];
-      while (index < lines.length && lines[index].trim().startsWith("|")) {
-        rows.push(parseMarkdownTableRow(lines[index]));
-        index += 1;
-      }
-      blocks.push({ type: "table", rows });
-      continue;
-    }
-
-    const paragraph: string[] = [];
-    while (index < lines.length) {
-      const current = lines[index].trim();
-      if (!current || current.startsWith("#") || current.startsWith("- ") || current.startsWith("|")) {
-        break;
-      }
-      paragraph.push(current);
-      index += 1;
-    }
-    blocks.push({ type: "paragraph", text: paragraph.join(" ") });
-  }
-  return blocks;
-}
-
-function parseMarkdownTableRow(line: string) {
-  return line
-    .trim()
-    .split(/(?<!\\)\|/)
-    .slice(1, -1)
-    .map((cell) => cell.trim().replaceAll("\\|", "|"));
-}
-
 function renderInlineMarkdown(text: string) {
   const nodes: React.ReactNode[] = [];
-  const parts = text.split(/(`[^`]+`)/g);
+  const parts = text.split(/(\[[^\]]+\]\([^)]+\)|`[^`]+`)/g);
   parts.forEach((part, index) => {
     if (!part) return;
     if (part.startsWith("`") && part.endsWith("`")) {
@@ -1351,6 +1652,15 @@ function renderInlineMarkdown(text: string) {
         <code key={index} className="rounded bg-zinc-200 px-1 py-0.5 font-mono text-xs text-zinc-950">
           {part.slice(1, -1)}
         </code>,
+      );
+      return;
+    }
+    const link = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+    if (link) {
+      nodes.push(
+        <a key={index} className="font-medium text-zinc-950 underline" href={link[2]}>
+          {link[1]}
+        </a>,
       );
       return;
     }
