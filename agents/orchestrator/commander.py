@@ -56,6 +56,7 @@ class CommanderReviewWorkflow:
         review_count = markdown.count(COMMANDER_REVIEW_MARKER)
         rejected_count = approval_decision_count(markdown, "rejected")
         alternative_count = markdown.count(ALTERNATIVE_REQUEST_MARKER)
+        failed_execution_count = operations_failed_execution_count(markdown)
 
         if metadata.get("status") == "blocked" and rejected_count > alternative_count:
             self.records.append_decision(
@@ -81,6 +82,32 @@ class CommanderReviewWorkflow:
                 incident_id=incident_id,
                 processed=True,
                 message="Requested an alternative operations proposal after human rejection.",
+            )
+
+        if metadata.get("status") == "triaging" and failed_execution_count > alternative_count:
+            self.records.append_decision(
+                incident_id,
+                {
+                    "time": timestamp,
+                    "role": "incident_commander",
+                    "decision": f"Request another operations proposal [{ALTERNATIVE_REQUEST_MARKER}]",
+                    "rationale": "The previously approved remediation failed during execution.",
+                    "outcome": "Operations lead must provide an alternative plan.",
+                },
+            )
+            self.records.append_status_update(
+                incident_id,
+                {
+                    "timestamp": timestamp,
+                    "role": "incident_commander",
+                    "status": "triaging",
+                    "message": "Approved remediation failed; operations lead must propose another plan.",
+                },
+            )
+            return CommanderResult(
+                incident_id=incident_id,
+                processed=True,
+                message="Requested an alternative operations proposal after remediation failure.",
             )
 
         if metadata.get("status") == "triaging" and proposal_count > review_count:
@@ -206,10 +233,20 @@ class OperationsExecutionWorkflow:
                         "message": "Approved remediation failed; operations lead must propose another plan.",
                     },
                 )
+                self.records.append_decision(
+                    incident_id,
+                    {
+                        "time": timestamp,
+                        "role": "incident_commander",
+                        "decision": f"Request another operations proposal [{ALTERNATIVE_REQUEST_MARKER}]",
+                        "rationale": f"Approved remediation failed during execution: {exc}",
+                        "outcome": "Repeat the operations proposal and approval loop.",
+                    },
+                )
                 return CommanderResult(
                     incident_id=incident_id,
                     processed=True,
-                    message="Recovery adapter failed and the incident returned to triaging.",
+                    message="Recovery execution failed; requested another operations proposal.",
                 )
 
             self.records.append_action(
@@ -425,6 +462,15 @@ def approval_decision_count(markdown: str, decision: str) -> int:
         for row in parse_table(markdown, "Approvals")
         if row.get("Action") == APPROVAL_ACTION
         and row.get("Decision", "").lower() == decision
+    )
+
+
+def operations_failed_execution_count(markdown: str) -> int:
+    return sum(
+        1
+        for row in parse_table(markdown, "Actions")
+        if EXECUTION_MARKER in row.get("Action", "")
+        and row.get("Result", "").lower().startswith("failed:")
     )
 
 

@@ -10,6 +10,7 @@ from agents.orchestrator.commander import (
     OperationsExecutionWorkflow,
 )
 from agents.orchestrator.recovery import RecoveryResult
+from agents.orchestrator.recovery import RecoveryExecutionError
 
 
 def make_config() -> dict[str, Any]:
@@ -114,6 +115,11 @@ class FakeRecovery:
         )
 
 
+class FailingRecovery:
+    def execute(self, incident_type_id: str, namespace: str, service: str) -> RecoveryResult:
+        raise RecoveryExecutionError("no recovery adapter is configured for test-incident")
+
+
 def record(status: str, markdown: str) -> dict[str, Any]:
     return {
         "id": "incident-1",
@@ -162,6 +168,16 @@ def second_proposal_after_rejection_markdown() -> str:
         pending_and_rejected_markdown()
         + "| 2026-07-18T01:04:00Z | incident_commander | Request alternative operations proposal [operations-alternative-request] | rejected | retry |\n"
         + "| 2026-07-18T01:05:00Z | operations_lead | Propose structured fix plan to incident commander [operations-proposal] | alternative selector patch | Awaiting commander decision. |\n"
+    )
+
+
+def failed_execution_markdown() -> str:
+    return (
+        approval_markdown("approved")
+        + "\n## Actions\n\n"
+        + "| Time | Role | Action | Command | Result |\n"
+        + "| --- | --- | --- | --- | --- |\n"
+        + "| 2026-07-18T01:03:00Z | operations_lead | Execute approved remediation [operations-execution-result] |  | failed: no recovery adapter is configured for feature-flag-config-invalid |\n"
     )
 
 
@@ -219,6 +235,17 @@ def test_commander_review_requests_approval_for_alternative_proposal_after_rejec
     assert records.status_appends[0][1]["status"] == "awaiting_approval"
 
 
+def test_commander_review_requests_alternative_proposal_for_existing_failed_execution() -> None:
+    records = FakeRecordClient([record("triaging", failed_execution_markdown())])
+    workflow = CommanderReviewWorkflow(records)
+
+    results = workflow.run_once(datetime(2026, 7, 18, 1, 4, 0, tzinfo=UTC))
+
+    assert results[0].processed is True
+    assert "operations-alternative-request" in records.decision_appends[0][1]["decision"]
+    assert records.status_appends[0][1]["status"] == "triaging"
+
+
 def test_operations_executes_approved_plan_and_marks_alert_cleared() -> None:
     records = FakeRecordClient([record("mitigating", approval_markdown("approved"))])
     recovery = FakeRecovery()
@@ -256,6 +283,23 @@ def test_operations_repeats_loop_when_alert_still_firing() -> None:
     assert results[0].processed is True
     assert records.status_appends[-1][1]["status"] == "triaging"
     assert "operations-alternative-request" in records.decision_appends[-1][1]["decision"]
+
+
+def test_operations_requests_alternative_proposal_when_recovery_execution_fails() -> None:
+    records = FakeRecordClient([record("mitigating", approval_markdown("approved"))])
+    workflow = OperationsExecutionWorkflow(
+        config=make_config(),
+        records=records,
+        prometheus=FakePrometheus([]),
+        recovery=FailingRecovery(),
+    )
+
+    results = workflow.run_once(datetime(2026, 7, 18, 1, 3, 0, tzinfo=UTC))
+
+    assert results[0].processed is True
+    assert records.status_appends[-1][1]["status"] == "triaging"
+    assert "operations-alternative-request" in records.decision_appends[-1][1]["decision"]
+    assert "Approved remediation failed" in records.status_appends[-1][1]["message"]
 
 
 def test_operations_does_not_duplicate_monitoring_result() -> None:
