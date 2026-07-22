@@ -20,6 +20,9 @@ class RecordClient(Protocol):
     def get_incident(self, incident_id: str) -> dict[str, Any]:
         """Return one incident record from the record service."""
 
+    def get_runbook_context(self, incident_id: str) -> dict[str, Any]:
+        """Return approved runbook context matches for one incident."""
+
     def create_incident(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Create an incident record through the record service."""
 
@@ -66,6 +69,9 @@ class HttpRecordServiceClient:
 
     def get_incident(self, incident_id: str) -> dict[str, Any]:
         return self._request("GET", f"/incidents/{incident_id}")
+
+    def get_runbook_context(self, incident_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/incidents/{incident_id}/runbooks/context")
 
     def create_incident(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/incidents", json=payload, expected={201})

@@ -56,8 +56,13 @@ def make_config() -> dict[str, Any]:
 
 
 class FakeRecordClient:
-    def __init__(self, records: list[dict[str, Any]]) -> None:
+    def __init__(
+        self,
+        records: list[dict[str, Any]],
+        runbook_context: dict[str, list[dict[str, Any]]] | None = None,
+    ) -> None:
         self.records = {record["id"]: record for record in records}
+        self.runbook_context = runbook_context or {}
         self.timeline_appends: list[tuple[str, dict[str, Any]]] = []
         self.status_appends: list[tuple[str, dict[str, Any]]] = []
         self.decision_appends: list[tuple[str, dict[str, Any]]] = []
@@ -76,6 +81,12 @@ class FakeRecordClient:
 
     def get_incident(self, incident_id: str) -> dict[str, Any]:
         return self.records[incident_id]
+
+    def get_runbook_context(self, incident_id: str) -> dict[str, Any]:
+        return {
+            "incident_id": incident_id,
+            "runbooks": self.runbook_context.get(incident_id, []),
+        }
 
     def create_incident(self, payload: dict[str, Any]) -> dict[str, Any]:
         raise AssertionError("investigation should not create incidents")
@@ -107,6 +118,10 @@ class FakeRecordClient:
 
     def append_evidence(self, incident_id: str, payload: dict[str, Any]) -> None:
         self.evidence_appends.append((incident_id, payload))
+        self.records[incident_id]["markdown"] += (
+            f"\n| {payload['time']} | {payload['role']} | {payload['type']} | "
+            f"{payload['reference']} | {payload['summary']} |"
+        )
 
 
 class FakeKubernetesReader:
@@ -188,10 +203,15 @@ def test_investigation_dispatches_lead_and_records_llm_proposal() -> None:
     assert "assign-operations-lead" in records.timeline_appends[0][1]["text"]
     assert "operations_lead" in records.timeline_appends[0][1]["text"]
     assert records.status_appends[0][1]["status"] == "triaging"
-    assert len(records.evidence_appends) == 2
-    assert records.evidence_appends[0][1]["role"] == "operations_lead"
-    assert "selector" in records.evidence_appends[0][1]["summary"]
-    assert "address_count=0" in records.evidence_appends[1][1]["summary"]
+    kubernetes_evidence = [
+        payload
+        for _, payload in records.evidence_appends
+        if payload["type"] == "kubernetes"
+    ]
+    assert len(kubernetes_evidence) == 2
+    assert kubernetes_evidence[0]["role"] == "operations_lead"
+    assert "selector" in kubernetes_evidence[0]["summary"]
+    assert "address_count=0" in kubernetes_evidence[1]["summary"]
     assert advisor.prompt_payloads[0]["workflow_contract"]["current_actor"] == "operations_lead"
     assert (
         advisor.prompt_payloads[0]["execution_constraints"][
@@ -206,10 +226,16 @@ def test_investigation_dispatches_lead_and_records_llm_proposal() -> None:
     assert "Scripts: [patch-frontend-proxy-selector]" in records.decision_appends[0][1]["outcome"]
     assert records.action_appends[0][1]["role"] == "operations_lead"
     assert records.action_appends[0][1]["command"] == ""
+    assert "runbook_guidance=none loaded" in records.action_appends[0][1]["result"]
+    assert any(
+        payload["type"] == "runbook" and "runbook-context-none" in payload["summary"]
+        for _, payload in records.evidence_appends
+    )
     assert "steps=[1. Confirm" in records.action_appends[0][1]["result"]
     assert "scripts=[patch-frontend-proxy-selector" in records.action_appends[0][1]["result"]
     assert records.action_appends[0][1]["result"] == (
         "Proposed fix candidate only. "
+        "runbook_guidance=none loaded "
         "steps=[1. Confirm the frontend-proxy Service selector is invalid.; "
         "2. Prepare a Kubernetes Service selector patch for commander review.; "
         "3. Verify the blackbox probe and Endpoints recover.] "
@@ -218,6 +244,93 @@ def test_investigation_dispatches_lead_and_records_llm_proposal() -> None:
         "'{\"spec\":{\"selector\":{\"app.kubernetes.io/name\":\"frontend\"}}}'] "
         "Awaiting incident commander decision. "
         "Not approved or executed."
+    )
+
+
+def test_investigation_loads_approved_runbook_context_into_prompt() -> None:
+    record = triggered_record()
+    records = FakeRecordClient(
+        [record],
+        runbook_context={
+            record["id"]: [
+                {
+                    "runbook_path": "2026-07-13T12-00-00Z-frontend-service-selector-invalid-runbook.md",
+                    "source_incident_id": "2026-07-13T12-00-00Z-frontend-service-selector-invalid",
+                    "title": "Frontend proxy Service has no endpoints",
+                    "affected_service": "frontend-proxy",
+                    "incident_type_id": "frontend-service-selector-invalid",
+                    "review_state": "approved",
+                    "approved_at": "2026-07-13T12:31:00Z",
+                    "generated_at": "2026-07-13T12:00:00Z",
+                    "relevance_reason": "matched incident type and affected service",
+                    "markdown": "# Runbook: Frontend proxy Service has no endpoints\n\n## Recovery Steps\n- Verify first.",
+                }
+            ],
+        },
+    )
+    advisor = FakeAdvisor()
+    workflow = InvestigationWorkflow(
+        config=make_config(),
+        records=records,
+        kubernetes=FakeKubernetesReader(),
+        advisor=advisor,
+    )
+
+    results = workflow.run_once(datetime(2026, 7, 17, 4, 7, 0, tzinfo=UTC))
+
+    assert results[0].processed is True
+    runbook_context = advisor.prompt_payloads[0]["runbook_context"]
+    assert runbook_context["usage_contract"]["advisory_only"] is True
+    assert runbook_context["items"][0]["runbook_path"].endswith("-runbook.md")
+    assert "Verify first" in runbook_context["items"][0]["markdown"]
+    runbook_evidence = [
+        payload
+        for _, payload in records.evidence_appends
+        if payload["type"] == "runbook"
+    ]
+    assert len(runbook_evidence) == 1
+    assert "runbook-context-loaded" in runbook_evidence[0]["summary"]
+    assert "matched incident type and affected service" in runbook_evidence[0]["summary"]
+    assert '"used_by_operations_lead":true' in runbook_evidence[0]["summary"]
+    assert "Runbook guidance: used advisory context from" in records.decision_appends[0][1][
+        "outcome"
+    ]
+    assert "runbook_guidance=used advisory context from" in records.action_appends[0][1][
+        "result"
+    ]
+    assert records.action_appends[0][1]["command"] == ""
+    assert "Not approved or executed." in records.action_appends[0][1]["result"]
+
+    workflow.run_once(datetime(2026, 7, 17, 4, 8, 0, tzinfo=UTC))
+    duplicate_runbook_evidence = [
+        payload
+        for _, payload in records.evidence_appends
+        if payload["type"] == "runbook"
+    ]
+    assert len(duplicate_runbook_evidence) == 1
+
+
+def test_investigation_continues_when_runbook_context_fails() -> None:
+    class FailingRunbookRecordClient(FakeRecordClient):
+        def get_runbook_context(self, incident_id: str) -> dict[str, Any]:
+            raise RuntimeError("record service unavailable")
+
+    records = FailingRunbookRecordClient([triggered_record()])
+    advisor = FakeAdvisor()
+    workflow = InvestigationWorkflow(
+        config=make_config(),
+        records=records,
+        kubernetes=FakeKubernetesReader(),
+        advisor=advisor,
+    )
+
+    results = workflow.run_once(datetime(2026, 7, 17, 4, 7, 0, tzinfo=UTC))
+
+    assert results[0].processed is True
+    assert advisor.prompt_payloads[0]["runbook_context"]["items"] == []
+    assert any(
+        payload["type"] == "runbook" and "runbook-context-error" in payload["summary"]
+        for _, payload in records.evidence_appends
     )
 
 

@@ -694,6 +694,144 @@ def test_generate_runbook_reviews_comments_refresh_diff_and_download(tmp_path: P
     assert runbook_response.text == approve_refresh_response.json()["markdown"]
 
 
+def test_runbook_context_returns_approved_matches_ranked_for_incident(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    source_id = create_incident(client)
+    client.patch(
+        f"/incidents/{source_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    generate_response = client.post(f"/incidents/{source_id}/runbook")
+    assert generate_response.status_code == 200
+    approve_response = client.post(
+        f"/incidents/{source_id}/runbook/approve",
+        json={
+            "reviewed_at": "2026-07-13T12:31:00Z",
+            "reviewer": "human_operator",
+            "notes": "Approved for future advisory use.",
+        },
+    )
+    assert approve_response.status_code == 200
+
+    fallback_payload = create_payload()
+    fallback_payload["signals"][0]["observed_at"] = "2026-07-14T12:00:00Z"
+    fallback_payload["incident_type_id"] = "frontend-service-selector-drift"
+    fallback_id = client.post("/incidents", json=fallback_payload).json()["id"]
+    client.patch(
+        f"/incidents/{fallback_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    assert client.post(f"/incidents/{fallback_id}/runbook").status_code == 200
+    assert (
+        client.post(
+            f"/incidents/{fallback_id}/runbook/approve",
+            json={
+                "reviewed_at": "2026-07-14T12:31:00Z",
+                "reviewer": "human_operator",
+                "notes": "Approved service fallback.",
+            },
+        ).status_code
+        == 200
+    )
+
+    payload = create_payload()
+    payload["signals"][0]["observed_at"] = "2026-07-15T12:00:00Z"
+    current_response = client.post("/incidents", json=payload)
+    assert current_response.status_code == 201
+    current_id = current_response.json()["id"]
+
+    context_response = client.get(f"/incidents/{current_id}/runbooks/context")
+
+    assert context_response.status_code == 200
+    context = context_response.json()
+    assert context["incident_id"] == current_id
+    assert [item["source_incident_id"] for item in context["runbooks"]] == [source_id]
+    match = context["runbooks"][0]
+    assert match["runbook_path"] == f"{source_id}-runbook.md"
+    assert match["source_incident_id"] == source_id
+    assert match["affected_service"] == "frontend-proxy"
+    assert match["incident_type_id"] == "frontend-service-selector-invalid"
+    assert match["review_state"] == "approved"
+    assert match["approved_at"] == "2026-07-13T12:31:00Z"
+    assert match["relevance_reason"] == "matched incident type and affected service"
+    assert "# Runbook:" in match["markdown"]
+
+
+def test_runbook_context_ignores_unapproved_runbooks_and_falls_back_to_service_match(
+    tmp_path: Path,
+) -> None:
+    client = make_client(tmp_path)
+    candidate_id = create_incident(client)
+    client.patch(
+        f"/incidents/{candidate_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    assert client.post(f"/incidents/{candidate_id}/runbook").status_code == 200
+
+    fallback_payload = create_payload()
+    fallback_payload["signals"][0]["observed_at"] = "2026-07-14T12:00:00Z"
+    fallback_payload["incident_type_id"] = "frontend-service-selector-drift"
+    fallback_id = client.post("/incidents", json=fallback_payload).json()["id"]
+    client.patch(
+        f"/incidents/{fallback_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    assert client.post(f"/incidents/{fallback_id}/runbook").status_code == 200
+    assert (
+        client.post(
+            f"/incidents/{fallback_id}/runbook/approve",
+            json={
+                "reviewed_at": "2026-07-14T12:31:00Z",
+                "reviewer": "human_operator",
+                "notes": "Approved service fallback.",
+            },
+        ).status_code
+        == 200
+    )
+
+    current_payload = create_payload()
+    current_payload["signals"][0]["observed_at"] = "2026-07-15T12:00:00Z"
+    current_id = client.post("/incidents", json=current_payload).json()["id"]
+
+    context_response = client.get(f"/incidents/{current_id}/runbooks/context")
+
+    assert context_response.status_code == 200
+    matches = context_response.json()["runbooks"]
+    assert [item["source_incident_id"] for item in matches] == [fallback_id]
+    assert matches[0]["relevance_reason"] == "matched affected service"
+
+
+def test_runbook_context_ignores_approved_runbook_with_pending_refresh(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    source_id = create_incident(client)
+    client.patch(
+        f"/incidents/{source_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    assert client.post(f"/incidents/{source_id}/runbook").status_code == 200
+    assert (
+        client.post(
+            f"/incidents/{source_id}/runbook/approve",
+            json={
+                "reviewed_at": "2026-07-13T12:31:00Z",
+                "reviewer": "human_operator",
+                "notes": "Approved.",
+            },
+        ).status_code
+        == 200
+    )
+    assert client.post(f"/incidents/{source_id}/runbook").json()["pending_path"]
+
+    current_payload = create_payload()
+    current_payload["signals"][0]["observed_at"] = "2026-07-14T12:00:00Z"
+    current_id = client.post("/incidents", json=current_payload).json()["id"]
+
+    context_response = client.get(f"/incidents/{current_id}/runbooks/context")
+
+    assert context_response.status_code == 200
+    assert context_response.json()["runbooks"] == []
+
+
 def test_concurrent_timeline_appends_do_not_drop_updates(tmp_path: Path) -> None:
     store = MarkdownRecordStore(records_dir=tmp_path / "incidents")
     incident = store.create(create_payload_model())

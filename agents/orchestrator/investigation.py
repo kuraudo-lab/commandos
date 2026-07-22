@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+import json
 import logging
 from typing import Any
 
@@ -17,6 +18,9 @@ PROPOSAL_MARKER = "operations-proposal"
 LEGACY_PROPOSAL_MARKER = "investigation-proposal"
 ALTERNATIVE_REQUEST_MARKER = "operations-alternative-request"
 OPERATIONS_ROLE = "operations_lead"
+RUNBOOK_CONTEXT_MARKER = "runbook-context-loaded"
+RUNBOOK_CONTEXT_NONE_MARKER = "runbook-context-none"
+RUNBOOK_CONTEXT_ERROR_MARKER = "runbook-context-error"
 
 
 @dataclass(frozen=True)
@@ -74,6 +78,7 @@ class InvestigationWorkflow:
             )
 
         self._assign_operations(incident_id, markdown, timestamp)
+        runbook_context = self._load_runbook_context(incident_id, markdown, timestamp)
         resources = self._read_resources(incident_id, incident_type, metadata, timestamp)
         proposal = sanitize_proposal_command(
             self.advisor.propose(
@@ -81,11 +86,12 @@ class InvestigationWorkflow:
                     record=record,
                     incident_type=incident_type,
                     resources=resources,
+                    runbook_context=runbook_context,
                 )
             ),
             incident_id,
         )
-        self._record_proposal(incident_id, proposal, timestamp)
+        self._record_proposal(incident_id, proposal, timestamp, runbook_context)
         return InvestigationResult(
             incident_id=incident_id,
             processed=True,
@@ -182,11 +188,95 @@ class InvestigationWorkflow:
             )
         return snapshots
 
+    def _load_runbook_context(
+        self,
+        incident_id: str,
+        markdown: str,
+        timestamp: str,
+    ) -> dict[str, Any]:
+        empty_context = runbook_prompt_context([])
+        try:
+            payload = self.records.get_runbook_context(incident_id)
+        except Exception as exc:
+            LOGGER.warning(
+                "investigation.runbook_context.error incident_id=%s error=%s",
+                incident_id,
+                exc,
+            )
+            if RUNBOOK_CONTEXT_ERROR_MARKER not in markdown:
+                self._append_runbook_evidence(
+                    incident_id,
+                    timestamp,
+                    "runbook-context",
+                    (
+                        f"{RUNBOOK_CONTEXT_ERROR_MARKER}: approved runbook context "
+                        f"could not be loaded: {exc}"
+                    ),
+                )
+            return empty_context
+
+        items = payload.get("runbooks", [])
+        if not isinstance(items, list):
+            LOGGER.warning(
+                "investigation.runbook_context.invalid_payload incident_id=%s",
+                incident_id,
+            )
+            return empty_context
+        if not items:
+            if RUNBOOK_CONTEXT_NONE_MARKER not in markdown:
+                self._append_runbook_evidence(
+                    incident_id,
+                    timestamp,
+                    "runbook-context",
+                    f"{RUNBOOK_CONTEXT_NONE_MARKER}: no approved runbooks matched this incident.",
+                )
+            return empty_context
+
+        for item in items:
+            runbook_path = str(item.get("runbook_path") or "")
+            if not runbook_path:
+                continue
+            marker = f"{RUNBOOK_CONTEXT_MARKER}:{runbook_path}"
+            if marker in markdown:
+                continue
+            self._append_runbook_evidence(
+                incident_id,
+                timestamp,
+                runbook_path,
+                (
+                    f"{marker}: loaded approved runbook from source incident "
+                    f"{item.get('source_incident_id', '')}; "
+                    f"reason={item.get('relevance_reason', '')}; "
+                    f"metadata={runbook_context_metadata(item)}"
+                ),
+            )
+            markdown += marker
+        return runbook_prompt_context(items)
+
+    def _append_runbook_evidence(
+        self,
+        incident_id: str,
+        timestamp: str,
+        reference: str,
+        summary: str,
+    ) -> None:
+        self.records.append_evidence(
+            incident_id,
+            {
+                "time": timestamp,
+                "role": OPERATIONS_ROLE,
+                "type": "runbook",
+                "reference": reference,
+                "summary": summary,
+            },
+        )
+
     def _record_proposal(
         self,
         incident_id: str,
         proposal: InvestigationProposal,
         timestamp: str,
+        runbook_context: dict[str, Any],
     ) -> None:
         LOGGER.info(
             "investigation.proposal.record incident_id=%s confidence=%s candidate_command_id=%s",
@@ -194,6 +284,7 @@ class InvestigationWorkflow:
             proposal.confidence,
             proposal.candidate_command_id or "<none>",
         )
+        runbook_usage = format_runbook_usage(runbook_context)
         self.records.append_decision(
             incident_id,
             {
@@ -206,6 +297,7 @@ class InvestigationWorkflow:
                     f"Confidence: {proposal.confidence}. "
                     f"Steps: {format_steps(proposal.steps)} "
                     f"Scripts: {format_script_names(proposal.scripts)} "
+                    f"Runbook guidance: {runbook_usage}. "
                     "Awaiting commander decision."
                 ),
             },
@@ -219,6 +311,7 @@ class InvestigationWorkflow:
                 "command": proposal.candidate_command_id or "",
                 "result": (
                     "Proposed fix candidate only. "
+                    f"runbook_guidance={runbook_usage} "
                     f"steps={format_steps(proposal.steps)} "
                     f"scripts={format_scripts(proposal.scripts)} "
                     "Awaiting incident commander decision. "
@@ -244,6 +337,7 @@ def build_prompt_payload(
     record: dict[str, Any],
     incident_type: dict[str, Any],
     resources: list[dict[str, Any]],
+    runbook_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "workflow_contract": {
@@ -264,11 +358,52 @@ def build_prompt_payload(
         },
         "incident_type": incident_type,
         "resources": resources,
+        "runbook_context": runbook_context or runbook_prompt_context([]),
         "execution_constraints": {
             "preconfigured_recovery_commands_visible_to_agent": [],
             "scripts_are_proposals_only": True,
         },
     }
+
+
+def runbook_prompt_context(items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {
+        "usage_contract": {
+            "advisory_only": True,
+            "may_be_stale": True,
+            "must_validate_against_live_evidence": True,
+            "must_not_execute_commands_directly": True,
+            "runbook_derived_remediation_requires_existing_approval_gate": True,
+        },
+        "items": items,
+    }
+
+
+def runbook_context_metadata(item: dict[str, Any]) -> str:
+    return json.dumps(
+        {
+            "path": item.get("runbook_path", ""),
+            "source_incident_id": item.get("source_incident_id", ""),
+            "reason": item.get("relevance_reason", ""),
+            "used_by_operations_lead": True,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+
+
+def format_runbook_usage(runbook_context: dict[str, Any]) -> str:
+    items = runbook_context.get("items", [])
+    if not isinstance(items, list) or not items:
+        return "none loaded"
+    paths = [
+        str(item.get("runbook_path"))
+        for item in items
+        if isinstance(item, dict) and item.get("runbook_path")
+    ]
+    if not paths:
+        return "none loaded"
+    return "used advisory context from " + ", ".join(paths)
 
 
 def incident_type_for(config: dict[str, Any], incident_type_id: Any) -> dict[str, Any]:

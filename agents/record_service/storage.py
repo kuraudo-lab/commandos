@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import yaml
+from pydantic import ValidationError
 
 from agents.record_service.models import (
     ActionAppendRequest,
@@ -21,6 +22,7 @@ from agents.record_service.models import (
     IncidentRecord,
     IncidentSummary,
     PostmortemReportSummary,
+    RunbookContextItem,
     RunbookSummary,
     RunbookComment,
     StatusUpdateAppendRequest,
@@ -49,6 +51,8 @@ REPORT_EVIDENCE_GROUPS = {
     "logs": {"log", "logs", "loki"},
     "traces": {"trace", "traces", "tempo"},
 }
+RUNBOOK_MATCH_EXACT = 2
+RUNBOOK_MATCH_SERVICE = 1
 
 
 class RecordNotFoundError(Exception):
@@ -235,6 +239,70 @@ class MarkdownRecordStore:
                 )
             )
         return runbooks
+
+    def runbook_context_for_incident(
+        self,
+        incident_id: str,
+        limit: int = 3,
+    ) -> list[RunbookContextItem]:
+        target = self.get(incident_id)
+        target_metadata = target.metadata
+        target_service = str(target_metadata.get("affected_service") or "")
+        target_incident_type = str(target_metadata.get("incident_type_id") or "")
+        exact_matches: list[tuple[int, str, RunbookContextItem]] = []
+        service_matches: list[tuple[int, str, RunbookContextItem]] = []
+        for record in self._records_by_created_at_desc():
+            if record.id == incident_id:
+                continue
+            metadata = record.metadata
+            runbook = metadata.get("generated_runbook")
+            if not isinstance(runbook, dict) or runbook.get("review_state") != "approved":
+                continue
+            if runbook.get("pending_path"):
+                continue
+            runbook_path = runbook.get("path")
+            if not isinstance(runbook_path, str) or not runbook_path:
+                continue
+            source_service = str(metadata.get("affected_service") or "")
+            source_incident_type = str(metadata.get("incident_type_id") or "")
+            rank = runbook_context_rank(
+                target_service=target_service,
+                target_incident_type=target_incident_type,
+                source_service=source_service,
+                source_incident_type=source_incident_type,
+            )
+            if rank is None:
+                continue
+            try:
+                markdown = self.get_runbook(runbook_path)
+            except (InvalidRecordIdError, RecordNotFoundError):
+                continue
+            generated_at = runbook.get("generated_at") or metadata.get("created_at")
+            if not isinstance(generated_at, str):
+                continue
+            try:
+                item = RunbookContextItem(
+                    runbook_path=runbook_path,
+                    source_incident_id=record.id,
+                    title=str(metadata.get("title") or runbook_path),
+                    affected_service=source_service,
+                    incident_type_id=source_incident_type,
+                    review_state="approved",
+                    approved_at=runbook.get("approved_at"),
+                    generated_at=generated_at,
+                    relevance_reason=runbook_context_reason(rank),
+                    markdown=markdown,
+                )
+            except ValidationError:
+                continue
+            match = (rank, str(runbook.get("approved_at") or generated_at), item)
+            if rank == RUNBOOK_MATCH_EXACT:
+                exact_matches.append(match)
+            else:
+                service_matches.append(match)
+        matches = exact_matches or service_matches
+        matches.sort(key=lambda item: (item[0], item[1]), reverse=True)
+        return [item for _, _, item in matches[:limit]]
 
     def _records_by_created_at_desc(self) -> list[IncidentRecord]:
         self.records_dir.mkdir(parents=True, exist_ok=True)
@@ -1047,6 +1115,25 @@ def render_markdown_diff(
 
 def runbook_timestamp(metadata: dict) -> str:
     return metadata.get("closed_at") or metadata.get("created_at") or metadata.get("first_signal_at") or ""
+
+
+def runbook_context_rank(
+    target_service: str,
+    target_incident_type: str,
+    source_service: str,
+    source_incident_type: str,
+) -> int | None:
+    if target_service and source_service == target_service:
+        if target_incident_type and source_incident_type == target_incident_type:
+            return RUNBOOK_MATCH_EXACT
+        return RUNBOOK_MATCH_SERVICE
+    return None
+
+
+def runbook_context_reason(rank: int) -> str:
+    if rank == RUNBOOK_MATCH_EXACT:
+        return "matched incident type and affected service"
+    return "matched affected service"
 
 
 def format_owner(ownership: Any) -> str:

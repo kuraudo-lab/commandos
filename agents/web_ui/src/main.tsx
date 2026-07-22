@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { commentsForAnchor, parseMarkdownBlocks } from "./markdown";
 import { keepLoadedReportForRecord, type LoadedReport } from "./reportState";
+import { loadedRunbooksFromEvidence } from "./runbookEvidence";
 import {
   incidentIdFromReportPath,
   incidentIdFromRunbookPath,
@@ -871,6 +872,7 @@ function IncidentDetail({
   const runbookPath = String(runbookInfo?.path || "");
   const hasPostmortemReport = Boolean(reportPath);
   const hasRunbook = Boolean(runbookPath);
+  const loadedRunbooks = loadedRunbooksFromEvidence(parsed.evidence);
   const visibleTab =
     activeTab === "postmortem" && !hasPostmortemReport
       ? "activity"
@@ -1024,6 +1026,33 @@ function IncidentDetail({
                 </div>
               </div>
               <div className="text-xs text-amber-800">{pendingApprovals[0].Notes}</div>
+            </Panel>
+          )}
+
+          {loadedRunbooks.length > 0 && (
+            <Panel title="Loaded runbooks">
+              <div className="grid gap-2">
+                {loadedRunbooks.map((item) => (
+                  <button
+                    key={item.path}
+                    onClick={() => onOpenRunbook(item.path)}
+                    className="grid gap-1 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left hover:border-zinc-500"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium">{item.path}</span>
+                      <span className="rounded bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-800">
+                        approved
+                      </span>
+                    </div>
+                    <span className="text-sm text-zinc-600">{item.reason}</span>
+                    {item.sourceIncidentId && (
+                      <span className="text-xs text-zinc-500">
+                        Source incident {item.sourceIncidentId}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </Panel>
           )}
 

@@ -212,4 +212,22 @@ class RunbookListResponse(BaseModel):
     runbooks: list[RunbookSummary]
 
 
+class RunbookContextItem(BaseModel):
+    runbook_path: str
+    source_incident_id: str
+    title: str
+    affected_service: str
+    incident_type_id: str
+    review_state: RunbookReviewState
+    approved_at: Timestamp | None = None
+    generated_at: Timestamp
+    relevance_reason: str
+    markdown: str
+
+
+class RunbookContextResponse(BaseModel):
+    incident_id: str
+    runbooks: list[RunbookContextItem]
+
+
 IncidentListStatus = Literal["active", "closed", "all"]

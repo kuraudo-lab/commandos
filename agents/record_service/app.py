@@ -22,6 +22,7 @@ from agents.record_service.models import (
     PostmortemReportResponse,
     RunbookListResponse,
     RunbookCommentRequest,
+    RunbookContextResponse,
     RunbookResponse,
     RunbookReviewRequest,
     StatusUpdateAppendRequest,
@@ -310,6 +311,19 @@ def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
     @app.get("/runbooks", response_model=RunbookListResponse)
     def list_runbooks() -> RunbookListResponse:
         return RunbookListResponse(runbooks=record_store.list_runbooks())
+
+    @app.get(
+        "/incidents/{incident_id}/runbooks/context",
+        response_model=RunbookContextResponse,
+    )
+    def get_incident_runbook_context(incident_id: str) -> RunbookContextResponse:
+        try:
+            return RunbookContextResponse(
+                incident_id=incident_id,
+                runbooks=record_store.runbook_context_for_incident(incident_id),
+            )
+        except (InvalidRecordIdError, RecordNotFoundError) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
 
     return app
 

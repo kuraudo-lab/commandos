@@ -58,6 +58,9 @@ Core APIs:
 - `POST /incidents/{incident_id}/runbook/request-changes`: mark the current
   candidate or pending diff as needing changes without replacing approved
   content.
+- `GET /incidents/{incident_id}/runbooks/context`: return ranked, approved
+  runbooks that match the incident's affected service and incident type for
+  advisory agent context.
 - `GET /runbooks/{runbook_path}`: fetch a generated runbook from
   `storage.generated_runbooks_path`.
 - `GET /runbooks`: list generated runbooks by source incident time.
@@ -72,6 +75,8 @@ Storage design:
 - Writes use per-record in-process locks and atomic temp-file replacement.
 - Generated runbooks use stable paths, pending refresh files, and sidecar review
   comments under `storage.generated_runbooks_path`.
+- Runbook context retrieval only returns approved stable runbooks. Candidate,
+  changes-requested, pending, missing, or malformed runbooks are ignored.
 - Runbook synthesis uses the configured OpenAI-compatible model provider when
   model environment variables are present, and falls back to deterministic local
   synthesis when credentials are absent.
