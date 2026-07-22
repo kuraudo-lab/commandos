@@ -75,6 +75,23 @@ To verify an already-running local demo without reinstalling or redeploying:
 make verify local
 ```
 
+Inject a named incident after the local demo is running:
+
+```sh
+chaos/incidents.sh inject frontend-service-selector-invalid
+chaos/incidents.sh status frontend-service-selector-invalid
+```
+
+Recover it with:
+
+```sh
+chaos/recover-incidents.sh recover frontend-service-selector-invalid
+```
+
+List all supported scenarios with `chaos/incidents.sh list`. The full command
+matrix and expected Prometheus signals are documented in
+`specs/stories/004-add-incident-injection-tooling.md`.
+
 To tear down the local demo environment:
 
 ```sh

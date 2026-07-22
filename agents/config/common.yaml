@@ -120,6 +120,28 @@ execution_policy:
   protected_write_commands: []
 
 incident_types:
+  - id: frontend-service-delete
+    title: Frontend entrypoint is unavailable
+    severity: sev2
+    affected_service: frontend-proxy
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: FrontendProxyUnreachable
+    resources:
+      - namespace_ref: applications
+        kind: Service
+        name: frontend-proxy
+      - namespace_ref: applications
+        kind: Endpoints
+        name: frontend-proxy
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
   - id: frontend-service-selector-invalid
     title: Frontend proxy Service has no endpoints
     severity: sev2
@@ -139,6 +161,247 @@ incident_types:
       - namespace_ref: applications
         kind: Endpoints
         name: frontend-proxy
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: checkout-service-delete
+    title: Checkout endpoint is unavailable
+    severity: sev2
+    affected_service: checkout
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: CheckoutEndpointUnavailable
+      - source: prometheus
+        name: CheckoutEndpointUnavailable
+    resources:
+      - namespace_ref: applications
+        kind: Service
+        name: checkout
+      - namespace_ref: applications
+        kind: Endpoints
+        name: checkout
+      - namespace_ref: applications
+        kind: Deployment
+        name: checkout
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: postgres-service-delete
+    title: Database endpoint is unavailable
+    severity: sev2
+    affected_service: postgresql
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: PostgresEndpointUnavailable
+      - source: prometheus
+        name: PostgresEndpointUnavailable
+      - source: prometheus
+        name: KuraudoPostgresTelemetryMissing
+    resources:
+      - namespace_ref: applications
+        kind: Service
+        name: postgresql
+      - namespace_ref: applications
+        kind: Endpoints
+        name: postgresql
+      - namespace_ref: applications
+        kind: Deployment
+        name: postgresql
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: valkey-service-delete
+    title: Cart storage endpoint is unavailable
+    severity: sev2
+    affected_service: valkey-cart
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: ValkeyEndpointUnavailable
+      - source: prometheus
+        name: ValkeyEndpointUnavailable
+      - source: prometheus
+        name: KuraudoValkeyTelemetryMissing
+    resources:
+      - namespace_ref: applications
+        kind: Service
+        name: valkey-cart
+      - namespace_ref: applications
+        kind: Endpoints
+        name: valkey-cart
+      - namespace_ref: applications
+        kind: Deployment
+        name: valkey-cart
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: collector-service-delete
+    title: Telemetry pipeline is unavailable
+    severity: sev2
+    affected_service: observability-otel-collector
+    ownership:
+      team: demo-platform
+      namespace_ref: observability
+    signals:
+      - source: manual
+        name: TelemetryIngestUnavailable
+      - source: prometheus
+        name: KuraudoOtelDemoTelemetryMissing
+    resources:
+      - namespace_ref: observability
+        kind: Service
+        name: observability-otel-collector
+      - namespace_ref: observability
+        kind: Endpoints
+        name: observability-otel-collector
+      - namespace_ref: observability
+        kind: DaemonSet
+        name: observability-otel-collector-agent
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: collector-service-selector-invalid
+    title: Telemetry collector Service has no endpoints
+    severity: sev2
+    affected_service: observability-otel-collector
+    ownership:
+      team: demo-platform
+      namespace_ref: observability
+    signals:
+      - source: manual
+        name: TelemetryIngestUnavailable
+      - source: prometheus
+        name: TelemetryIngestUnavailable
+    resources:
+      - namespace_ref: observability
+        kind: Service
+        name: observability-otel-collector
+      - namespace_ref: observability
+        kind: Endpoints
+        name: observability-otel-collector
+      - namespace_ref: observability
+        kind: DaemonSet
+        name: observability-otel-collector-agent
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: postgres-table-drop
+    title: Database table is missing
+    severity: sev2
+    affected_service: postgresql
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: DemoHttpServerErrorsHigh
+    resources:
+      - namespace_ref: applications
+        kind: Deployment
+        name: postgresql
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: postgres-table-rename
+    title: Database table is unavailable under its expected name
+    severity: sev2
+    affected_service: postgresql
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: DemoHttpServerErrorsHigh
+      - source: prometheus
+        name: DemoHttpServerErrorsHigh
+    resources:
+      - namespace_ref: applications
+        kind: Deployment
+        name: postgresql
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: redis-keyspace-flush
+    title: Cart state is missing
+    severity: sev3
+    affected_service: valkey-cart
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: CartStateMissing
+    resources:
+      - namespace_ref: applications
+        kind: Deployment
+        name: valkey-cart
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: feature-flag-config-invalid
+    title: Feature flag service configuration is invalid
+    severity: sev2
+    affected_service: flagd
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: FrontendFeatureFlagsUnavailable
+      - source: prometheus
+        name: FrontendFeatureFlagsUnavailable
+    resources:
+      - namespace_ref: applications
+        kind: ConfigMap
+        name: flagd-config
+      - namespace_ref: applications
+        kind: Deployment
+        name: flagd
+    default_roles:
+      commander: incident_commander
+      investigation: operations_lead
+      operations: operations_lead
+      communications: communications_lead
+  - id: ingress-delete
+    title: External ingress is unavailable
+    severity: sev2
+    affected_service: frontend-proxy
+    ownership:
+      team: demo-platform
+      namespace_ref: applications
+    signals:
+      - source: manual
+        name: ExternalIngressUnavailable
+    resources:
+      - namespace_ref: applications
+        kind: Ingress
+        name: frontend
     default_roles:
       commander: incident_commander
       investigation: operations_lead

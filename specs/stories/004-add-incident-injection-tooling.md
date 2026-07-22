@@ -98,6 +98,50 @@ Defaults:
 - Ingress deletion requires either an existing Ingress in `APP_NAMESPACE` or an
   explicit `INGRESS_NAMESPACE` / `INGRESS_NAME`.
 
+Prometheus signals:
+
+- Blackbox probes are defined in
+  `observability/prometheus/values-local.yaml` and executed through the
+  `observability-blackbox-exporter` release.
+- The probes intentionally target user-visible HTTP paths and network endpoints:
+  frontend `/`, frontend `/loadgen/`, frontend `/feature/`, checkout TCP,
+  PostgreSQL TCP, Valkey TCP, and the OpenTelemetry collector OTLP TCP ports.
+- Alerts are intentionally defined at the symptom level. For example,
+  `FrontendProxyUnreachable` can be caused by a deleted Service, an invalid
+  selector, an Ingress problem, or a different routing fault. The agent should
+  investigate Kubernetes state from the blackbox/business symptom instead of
+  receiving an alert that directly names the injected breakage.
+- Current alert names used by the agent configuration:
+  `FrontendProxyUnreachable`, `FrontendLoadGeneratorUnavailable`,
+  `FrontendFeatureFlagsUnavailable`, `CheckoutEndpointUnavailable`,
+  `PostgresEndpointUnavailable`, `ValkeyEndpointUnavailable`,
+  `TelemetryIngestUnavailable`, `DemoHttpServerErrorsHigh`,
+  `KuraudoOtelDemoTelemetryMissing`, `KuraudoPostgresTelemetryMissing`, and
+  `KuraudoValkeyTelemetryMissing`.
+
+Incident commands:
+
+| Incident | Inject | Expected Prometheus signal | Status | Recovery |
+| --- | --- | --- | --- | --- |
+| `frontend-service-delete` | `chaos/incidents.sh inject frontend-service-delete` | `FrontendProxyUnreachable`; `FrontendLoadGeneratorUnavailable`; `FrontendFeatureFlagsUnavailable` | `chaos/incidents.sh status frontend-service-delete` | `chaos/recover-incidents.sh recover frontend-service-delete` |
+| `frontend-service-selector-invalid` | `chaos/incidents.sh inject frontend-service-selector-invalid` | `FrontendProxyUnreachable`; `FrontendLoadGeneratorUnavailable`; `FrontendFeatureFlagsUnavailable` | `chaos/incidents.sh status frontend-service-selector-invalid` | `chaos/recover-incidents.sh recover frontend-service-selector-invalid` |
+| `checkout-service-delete` | `chaos/incidents.sh inject checkout-service-delete` | `CheckoutEndpointUnavailable`; possible checkout-flow errors in application metrics | `chaos/incidents.sh status checkout-service-delete` | `chaos/recover-incidents.sh recover checkout-service-delete` |
+| `postgres-service-delete` | `chaos/incidents.sh inject postgres-service-delete` | `PostgresEndpointUnavailable`; `KuraudoPostgresTelemetryMissing`; possible `DemoHttpServerErrorsHigh` | `chaos/incidents.sh status postgres-service-delete` | `chaos/recover-incidents.sh recover postgres-service-delete` |
+| `valkey-service-delete` | `chaos/incidents.sh inject valkey-service-delete` | `ValkeyEndpointUnavailable`; `KuraudoValkeyTelemetryMissing`; possible cart-flow errors | `chaos/incidents.sh status valkey-service-delete` | `chaos/recover-incidents.sh recover valkey-service-delete` |
+| `collector-service-delete` | `chaos/incidents.sh inject collector-service-delete` | `TelemetryIngestUnavailable`; `KuraudoOtelDemoTelemetryMissing` | `chaos/incidents.sh status collector-service-delete` | `chaos/recover-incidents.sh recover collector-service-delete` |
+| `collector-service-selector-invalid` | `chaos/incidents.sh inject collector-service-selector-invalid` | `TelemetryIngestUnavailable`; `KuraudoOtelDemoTelemetryMissing` | `chaos/incidents.sh status collector-service-selector-invalid` | `chaos/recover-incidents.sh recover collector-service-selector-invalid` |
+| `postgres-table-drop` | `chaos/incidents.sh inject postgres-table-drop` | Possible `DemoHttpServerErrorsHigh`; database object absence must be confirmed during investigation | `chaos/incidents.sh status postgres-table-drop` | `chaos/recover-incidents.sh recover postgres-table-drop` |
+| `postgres-table-rename` | `chaos/incidents.sh inject postgres-table-rename` | Possible `DemoHttpServerErrorsHigh`; database object absence must be confirmed during investigation | `chaos/incidents.sh status postgres-table-rename` | `chaos/recover-incidents.sh recover postgres-table-rename` |
+| `redis-keyspace-flush` | `chaos/incidents.sh inject redis-keyspace-flush` | Possible cart-flow errors after a user workflow touches missing state | `chaos/incidents.sh status redis-keyspace-flush` | `chaos/recover-incidents.sh recover redis-keyspace-flush` |
+| `feature-flag-config-invalid` | `chaos/incidents.sh inject feature-flag-config-invalid` | `FrontendFeatureFlagsUnavailable`; possible application errors after flagd restarts | `chaos/incidents.sh status feature-flag-config-invalid` | `chaos/recover-incidents.sh recover feature-flag-config-invalid` |
+| `ingress-delete` | `chaos/incidents.sh inject ingress-delete` | External path unavailable when an Ingress is part of the access path; local minikube without Ingress skips this scenario | `chaos/incidents.sh status ingress-delete` | `chaos/recover-incidents.sh recover ingress-delete` |
+
+To inject every scenario supported by the current deployment:
+
+```sh
+chaos/test-incidents.sh --all
+```
+
 Out of scope:
 
 - Broad chaos engineering coverage.

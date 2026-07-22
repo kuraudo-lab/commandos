@@ -46,14 +46,77 @@ serverFiles:
       - name: kuraudo-lab-incident-signals
         rules:
           - alert: FrontendProxyUnreachable
-            expr: probe_success{job="kuraudo-blackbox", target_service="frontend-proxy", target_namespace="otel-demo"} == 0
+            expr: probe_success{job="kuraudo-blackbox-http", target_service="frontend-proxy", target_path="/"} == 0
             labels:
               severity: warning
-              scenario: frontend-service-selector-invalid
+              scenario: frontend-entrypoint
               incident_type_id: frontend-service-selector-invalid
             annotations:
               summary: "Frontend proxy is unreachable"
               description: "Blackbox probing could not reach the frontend-proxy HTTP endpoint in namespace otel-demo."
+          - alert: FrontendLoadGeneratorUnavailable
+            expr: probe_success{job="kuraudo-blackbox-http", target_service="frontend-proxy", target_path="/loadgen/"} == 0
+            labels:
+              severity: warning
+              scenario: load-generator
+              incident_type_id: frontend-service-selector-invalid
+            annotations:
+              summary: "Load generator UI is unreachable through the frontend"
+              description: "Blackbox probing could not reach the user-visible load generator path through the frontend proxy."
+          - alert: FrontendFeatureFlagsUnavailable
+            expr: probe_success{job="kuraudo-blackbox-http", target_service="frontend-proxy", target_path="/feature/"} == 0
+            labels:
+              severity: warning
+              scenario: feature-flags
+              incident_type_id: feature-flag-config-invalid
+            annotations:
+              summary: "Feature flags UI is unreachable through the frontend"
+              description: "Blackbox probing could not reach the user-visible feature flag path through the frontend proxy."
+          - alert: CheckoutEndpointUnavailable
+            expr: probe_success{job="kuraudo-blackbox-tcp", target_service="checkout"} == 0
+            labels:
+              severity: warning
+              scenario: checkout
+              incident_type_id: checkout-service-delete
+            annotations:
+              summary: "Checkout endpoint is unreachable"
+              description: "Blackbox TCP probing could not connect to the checkout endpoint used by checkout flows."
+          - alert: PostgresEndpointUnavailable
+            expr: probe_success{job="kuraudo-blackbox-tcp", target_service="postgresql"} == 0
+            labels:
+              severity: warning
+              scenario: postgresql
+              incident_type_id: postgres-service-delete
+            annotations:
+              summary: "PostgreSQL endpoint is unreachable"
+              description: "Blackbox TCP probing could not connect to the PostgreSQL endpoint used by database-backed demo services."
+          - alert: ValkeyEndpointUnavailable
+            expr: probe_success{job="kuraudo-blackbox-tcp", target_service="valkey-cart"} == 0
+            labels:
+              severity: warning
+              scenario: cart-storage
+              incident_type_id: valkey-service-delete
+            annotations:
+              summary: "Cart storage endpoint is unreachable"
+              description: "Blackbox TCP probing could not connect to the Valkey-compatible cart storage endpoint."
+          - alert: TelemetryIngestUnavailable
+            expr: min by (target_service, target_namespace) (probe_success{job="kuraudo-blackbox-tcp", target_service="observability-otel-collector"}) == 0
+            labels:
+              severity: warning
+              scenario: telemetry-ingest
+              incident_type_id: collector-service-selector-invalid
+            annotations:
+              summary: "Telemetry ingest endpoint is unreachable"
+              description: "Blackbox TCP probing could not connect to at least one OpenTelemetry collector ingest port."
+          - alert: DemoHttpServerErrorsHigh
+            expr: sum(rate({__name__=~"http_server_.*", service_namespace="otel-demo", http_response_status_code=~"5.."}[5m])) > 0
+            for: 2m
+            labels:
+              severity: warning
+              scenario: business-http-errors
+            annotations:
+              summary: "OpenTelemetry Demo is returning HTTP 5xx responses"
+              description: "Application-level HTTP server metrics show 5xx responses in the demo namespace."
           - alert: KuraudoOtelDemoTelemetryMissing
             expr: absent_over_time({__name__=~"http_.*|rpc_.*|kafka_.*", service_namespace="otel-demo"}[10m])
             for: 2m
@@ -92,7 +155,7 @@ serverFiles:
               description: "The Redis/Valkey receiver has not reported metrics for 10 minutes."
 
 extraScrapeConfigs: |
-  - job_name: kuraudo-blackbox
+  - job_name: kuraudo-blackbox-http
     metrics_path: /probe
     params:
       module:
@@ -103,6 +166,64 @@ extraScrapeConfigs: |
         labels:
           target_service: frontend-proxy
           target_namespace: otel-demo
+          target_path: /
+      - targets:
+          - http://frontend-proxy.otel-demo.svc.cluster.local:8080/loadgen/
+        labels:
+          target_service: frontend-proxy
+          target_namespace: otel-demo
+          target_path: /loadgen/
+      - targets:
+          - http://frontend-proxy.otel-demo.svc.cluster.local:8080/feature/
+        labels:
+          target_service: frontend-proxy
+          target_namespace: otel-demo
+          target_path: /feature/
+    relabel_configs:
+      - source_labels:
+          - __address__
+        target_label: __param_target
+      - source_labels:
+          - __param_target
+        target_label: instance
+      - target_label: __address__
+        replacement: observability-blackbox-exporter.observability.svc.cluster.local:9115
+  - job_name: kuraudo-blackbox-tcp
+    metrics_path: /probe
+    params:
+      module:
+        - tcp_connect
+    static_configs:
+      - targets:
+          - checkout.otel-demo.svc.cluster.local:8080
+        labels:
+          target_service: checkout
+          target_namespace: otel-demo
+          target_port: grpc
+      - targets:
+          - postgresql.otel-demo.svc.cluster.local:5432
+        labels:
+          target_service: postgresql
+          target_namespace: otel-demo
+          target_port: postgres
+      - targets:
+          - valkey-cart.otel-demo.svc.cluster.local:6379
+        labels:
+          target_service: valkey-cart
+          target_namespace: otel-demo
+          target_port: redis
+      - targets:
+          - observability-otel-collector.observability.svc.cluster.local:4317
+        labels:
+          target_service: observability-otel-collector
+          target_namespace: observability
+          target_port: otlp-grpc
+      - targets:
+          - observability-otel-collector.observability.svc.cluster.local:4318
+        labels:
+          target_service: observability-otel-collector
+          target_namespace: observability
+          target_port: otlp-http
     relabel_configs:
       - source_labels:
           - __address__
