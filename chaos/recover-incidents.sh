@@ -193,7 +193,7 @@ feature_flag_config_invalid_recover() {
   [ -f "$backup" ] || fail "missing feature flag backup: $backup"
   kubectl create configmap "$FLAGD_CONFIGMAP" --namespace "$APP_NAMESPACE" \
     --from-file="$key=$backup" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+    --dry-run=client -o yaml | kubectl replace -f - >/dev/null
   kubectl rollout restart "deployment/$FLAGD_DEPLOYMENT" --namespace "$APP_NAMESPACE" >/dev/null
   kubectl rollout status "deployment/$FLAGD_DEPLOYMENT" --namespace "$APP_NAMESPACE" --timeout=120s
   log "recovered: restored configmap/$FLAGD_CONFIGMAP and restarted deployment/$FLAGD_DEPLOYMENT"

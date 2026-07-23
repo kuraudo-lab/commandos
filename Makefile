@@ -72,7 +72,7 @@ SEED_RESET_ARG := $(if $(filter 1 true yes,$(RESET_SEED)),--reset,)
 	_check-local-tools _check-driver-tools _check-helm-tools _helm-repos \
 	_up-local _down-local _destroy-local _status-local _verify-local _ports-local _serve-local \
 	_tools-local _seed-local _agents-local _up-cloud _down-cloud _destroy-cloud _status-cloud _verify-cloud _agents-cloud \
-	_apps-up _apps-status _apps-smoke _apps-down _delete-service-if-namespace-exists _observability-up \
+	_apps-up _apps-status _apps-smoke _apps-down _delete-service-if-namespace-exists _delete-configmap-if-namespace-exists _delete-deployment-if-namespace-exists _observability-up \
 	_observability-status _observability-smoke _observability-down
 
 help:
@@ -241,6 +241,8 @@ _helm-repos: _check-helm-tools
 
 _apps-up:
 	$(MAKE) _delete-service-if-namespace-exists NAMESPACE=$(APP_NAMESPACE) SERVICE=frontend-proxy
+	$(MAKE) _delete-configmap-if-namespace-exists NAMESPACE=$(APP_NAMESPACE) CONFIGMAP=flagd-config
+	$(MAKE) _delete-deployment-if-namespace-exists NAMESPACE=$(APP_NAMESPACE) DEPLOYMENT=flagd
 	helm upgrade --install $(OTEL_DEMO_RELEASE) $(OTEL_DEMO_CHART) \
 		--version $(OTEL_DEMO_CHART_VERSION) \
 		--namespace $(APP_NAMESPACE) \
@@ -266,6 +268,22 @@ _delete-service-if-namespace-exists:
 		kubectl delete service "$(SERVICE)" --namespace "$(NAMESPACE)" --ignore-not-found; \
 	else \
 		echo "Namespace $(NAMESPACE) does not exist; skipping service/$(SERVICE) cleanup"; \
+	fi
+
+_delete-configmap-if-namespace-exists:
+	@if kubectl get namespace "$(NAMESPACE)" >/dev/null 2>&1; then \
+		echo "Deleting configmap/$(CONFIGMAP) in namespace $(NAMESPACE) to clear stale field ownership"; \
+		kubectl delete configmap "$(CONFIGMAP)" --namespace "$(NAMESPACE)" --ignore-not-found; \
+	else \
+		echo "Namespace $(NAMESPACE) does not exist; skipping configmap/$(CONFIGMAP) cleanup"; \
+	fi
+
+_delete-deployment-if-namespace-exists:
+	@if kubectl get namespace "$(NAMESPACE)" >/dev/null 2>&1; then \
+		echo "Deleting deployment/$(DEPLOYMENT) in namespace $(NAMESPACE) to clear stale runtime state"; \
+		kubectl delete deployment "$(DEPLOYMENT)" --namespace "$(NAMESPACE)" --ignore-not-found; \
+	else \
+		echo "Namespace $(NAMESPACE) does not exist; skipping deployment/$(DEPLOYMENT) cleanup"; \
 	fi
 
 _observability-up: _helm-repos

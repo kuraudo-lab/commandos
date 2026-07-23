@@ -231,9 +231,8 @@ feature_flag_config_invalid_inject() {
   local key="demo.flagd.json"
   kubectl get configmap "$FLAGD_CONFIGMAP" --namespace "$APP_NAMESPACE" \
     -o jsonpath='{.data.demo\.flagd\.json}' >"$(state_path feature-flag-config-invalid "$key")"
-  kubectl create configmap "$FLAGD_CONFIGMAP" --namespace "$APP_NAMESPACE" \
-    --from-literal="$key={ invalid json" \
-    --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  kubectl patch configmap "$FLAGD_CONFIGMAP" --namespace "$APP_NAMESPACE" --type merge \
+    -p "{\"data\":{\"$key\":\"{ invalid json\"}}" >/dev/null
   kubectl rollout restart "deployment/$FLAGD_DEPLOYMENT" --namespace "$APP_NAMESPACE" >/dev/null
   log "injected: replaced configmap/$FLAGD_CONFIGMAP with invalid JSON and restarted deployment/$FLAGD_DEPLOYMENT"
 }
