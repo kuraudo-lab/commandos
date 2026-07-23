@@ -75,6 +75,10 @@ Storage design:
 - Writes use per-record in-process locks and atomic temp-file replacement.
 - Generated runbooks use stable paths, pending refresh files, and sidecar review
   comments under `storage.generated_runbooks_path`.
+- Stable runbook paths are KB-oriented, such as
+  `<incident_type_id>-runbook.md`; they do not include source incident
+  timestamps. Later matching incidents refresh the existing KB path by creating
+  a pending diff.
 - Runbook context retrieval only returns approved stable runbooks. Candidate,
   changes-requested, pending, missing, or malformed runbooks are ignored.
 - Runbook synthesis uses the configured OpenAI-compatible model provider when

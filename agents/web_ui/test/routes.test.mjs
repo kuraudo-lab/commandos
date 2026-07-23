@@ -54,11 +54,11 @@ test("parses top-level report routes and derives the source incident", () => {
   });
 });
 
-test("parses top-level runbook routes and derives the source incident", () => {
+test("parses top-level runbook routes without deriving the source incident", () => {
   assert.deepEqual(routeFromLocation("/runbooks/incident-1-runbook.md", ""), {
     resource: "runbooks",
     filter: "all",
-    selectedId: "incident-1",
+    selectedId: null,
     selectedReportPath: null,
     selectedRunbookPath: "incident-1-runbook.md",
     tab: "runbook",

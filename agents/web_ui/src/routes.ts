@@ -31,7 +31,7 @@ export function routeFromLocation(pathname: string, search: string): UiRoute {
     return {
       resource: "runbooks",
       filter,
-      selectedId: segments[1] ? incidentIdFromRunbookPath(segments[1]) : null,
+      selectedId: null,
       selectedReportPath: null,
       selectedRunbookPath: segments[1] || null,
       tab: "runbook",

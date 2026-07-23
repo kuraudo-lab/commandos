@@ -39,8 +39,9 @@ Acceptance criteria:
   runbook when none exists.
 - Clicking `Refresh runbook` when a runbook already exists creates a pending
   diff against the current runbook instead of overwriting it immediately.
-- The generated runbook path is stable:
-  `<incident_id>-runbook.md`.
+- The generated runbook path is a stable KB path that does not include the
+  source incident timestamp. Use `<incident_type_id>-runbook.md` when an
+  incident type is present, falling back to `<affected_service>-runbook.md`.
 - A runbook has an explicit review state, at minimum `candidate`, `approved`,
   and `changes_requested`.
 - A runbook is not available for future retrieval until it is approved by a
@@ -224,8 +225,11 @@ Completion notes:
   diff instead of overwriting approved content.
 - Runbook comments are stored as sidecar YAML files under
   `storage.generated_runbooks_path`.
-- Approval promotes candidate or pending Markdown to the stable
-  `<incident_id>-runbook.md` path.
+- Approval promotes candidate or pending Markdown to the stable KB path such as
+  `<incident_type_id>-runbook.md`.
+- Future incidents with the same affected service and incident type refresh the
+  existing approved KB runbook by creating a pending diff instead of generating
+  a new timestamp-prefixed runbook.
 - The web portal exposes runbooks as a top-level resource at `/runbooks` and
   `/runbooks/{runbook_path}` while preserving incident-scoped generation actions.
 - Inline comments are created from per-line popovers in the rendered Markdown

@@ -497,7 +497,12 @@ def test_report_and_runbook_lists_return_generated_entities_by_time(tmp_path: Pa
         second_id,
         first_id,
     ]
-    assert runbooks_response.json()["runbooks"][0]["runbook_path"] == f"{second_id}-runbook.md"
+    assert runbooks_response.json()["runbooks"][0]["runbook_path"] == (
+        "frontend-service-selector-invalid-repeat-runbook.md"
+    )
+    assert runbooks_response.json()["runbooks"][0]["title"] == (
+        "Frontend Service Selector Invalid Repeat"
+    )
 
 
 def test_generate_runbook_requires_resolved_or_closed_incident(tmp_path: Path) -> None:
@@ -560,10 +565,12 @@ def test_generate_runbook_reviews_comments_refresh_diff_and_download(tmp_path: P
 
     assert generate_response.status_code == 200
     generated = generate_response.json()
-    assert generated["runbook_path"] == f"{incident_id}-runbook.md"
+    assert generated["runbook_path"] == "frontend-service-selector-invalid-runbook.md"
+    assert not generated["runbook_path"][:4].isdigit()
     assert generated["review_state"] == "candidate"
     assert generated["pending_path"] is None
-    assert "# Runbook:" in generated["markdown"]
+    assert "# Runbook: Frontend Service Selector Invalid" in generated["markdown"]
+    assert "# Runbook: 2026-" not in generated["markdown"]
     assert "## Executable Commands" in generated["markdown"]
     assert "kubectl patch service frontend-proxy -n otel-demo" in generated["markdown"]
     assert "kubectl delete pod frontend -n otel-demo" not in generated["markdown"]
@@ -598,7 +605,7 @@ def test_generate_runbook_reviews_comments_refresh_diff_and_download(tmp_path: P
     assert candidate_refresh_response.status_code == 200
     candidate_refreshed = candidate_refresh_response.json()
     assert candidate_refreshed["review_state"] == "candidate"
-    assert candidate_refreshed["pending_path"] == f"{incident_id}-runbook.pending.md"
+    assert candidate_refreshed["pending_path"] == "frontend-service-selector-invalid-runbook.pending.md"
     assert candidate_refreshed["pending_markdown"] == generated["markdown"]
     assert candidate_refreshed["comments"][0]["text"] == "Confirm namespace before approving."
 
@@ -646,7 +653,7 @@ def test_generate_runbook_reviews_comments_refresh_diff_and_download(tmp_path: P
     assert refresh_response.status_code == 200
     refreshed = refresh_response.json()
     assert refreshed["review_state"] == "approved"
-    assert refreshed["pending_path"] == f"{incident_id}-runbook.pending.md"
+    assert refreshed["pending_path"] == "frontend-service-selector-invalid-runbook.pending.md"
     assert "kubectl get endpoints frontend-proxy -n otel-demo" in refreshed["pending_markdown"]
     assert "--- " + generated["runbook_path"] in refreshed["diff_markdown"]
     assert "+++ " + refreshed["pending_path"] in refreshed["diff_markdown"]
@@ -747,8 +754,9 @@ def test_runbook_context_returns_approved_matches_ranked_for_incident(tmp_path: 
     assert context["incident_id"] == current_id
     assert [item["source_incident_id"] for item in context["runbooks"]] == [source_id]
     match = context["runbooks"][0]
-    assert match["runbook_path"] == f"{source_id}-runbook.md"
+    assert match["runbook_path"] == "frontend-service-selector-invalid-runbook.md"
     assert match["source_incident_id"] == source_id
+    assert match["title"] == "Frontend Service Selector Invalid"
     assert match["affected_service"] == "frontend-proxy"
     assert match["incident_type_id"] == "frontend-service-selector-invalid"
     assert match["review_state"] == "approved"
@@ -830,6 +838,111 @@ def test_runbook_context_ignores_approved_runbook_with_pending_refresh(tmp_path:
 
     assert context_response.status_code == 200
     assert context_response.json()["runbooks"] == []
+
+
+def test_generate_runbook_refreshes_existing_approved_kb_for_same_incident_type(
+    tmp_path: Path,
+) -> None:
+    client = make_client(tmp_path)
+    source_id = create_incident(client)
+    client.patch(
+        f"/incidents/{source_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    generated = client.post(f"/incidents/{source_id}/runbook").json()
+    assert generated["runbook_path"] == "frontend-service-selector-invalid-runbook.md"
+    assert (
+        client.post(
+            f"/incidents/{source_id}/runbook/approve",
+            json={
+                "reviewed_at": "2026-07-13T12:31:00Z",
+                "reviewer": "human_operator",
+                "notes": "Approved reusable KB.",
+            },
+        ).status_code
+        == 200
+    )
+
+    current_payload = create_payload()
+    current_payload["signals"][0]["observed_at"] = "2026-07-21T08:43:59Z"
+    current_id = client.post("/incidents", json=current_payload).json()["id"]
+    client.patch(
+        f"/incidents/{current_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    client.post(
+        f"/incidents/{current_id}/actions",
+        json={
+            "time": "2026-07-21T08:50:00Z",
+            "role": "operations_lead",
+            "action": "Verify frontend endpoint",
+            "command": "kubectl get endpoints frontend-proxy -n otel-demo",
+            "result": "Endpoint subsets recovered.",
+        },
+    )
+    client.post(
+        f"/incidents/{current_id}/approvals",
+        json={
+            "requested_at": "2026-07-21T08:49:00Z",
+            "requested_by": "incident_commander",
+            "action": "operations-remediation-plan",
+            "approver": "human_operator",
+            "decision_at": "2026-07-21T08:49:30Z",
+            "decision": "approved",
+            "notes": "Approved endpoint verification.",
+        },
+    )
+    client.patch(
+        f"/incidents/{current_id}",
+        json={"status": "resolved", "current_status": "Resolved after approved recovery."},
+    )
+
+    refresh_response = client.post(f"/incidents/{current_id}/runbook")
+
+    assert refresh_response.status_code == 200
+    refreshed = refresh_response.json()
+    assert refreshed["runbook_path"] == "frontend-service-selector-invalid-runbook.md"
+    assert refreshed["pending_path"] == "frontend-service-selector-invalid-runbook.pending.md"
+    assert refreshed["review_state"] == "approved"
+    assert "--- frontend-service-selector-invalid-runbook.md" in refreshed["diff_markdown"]
+    assert "+++ frontend-service-selector-invalid-runbook.pending.md" in refreshed["diff_markdown"]
+    assert "kubectl get endpoints frontend-proxy -n otel-demo" in refreshed["pending_markdown"]
+    assert refreshed["record"]["metadata"]["generated_runbook"]["path"] == refreshed["runbook_path"]
+
+    runbooks = client.get("/runbooks").json()["runbooks"]
+    assert [item["runbook_path"] for item in runbooks] == [
+        "frontend-service-selector-invalid-runbook.md"
+    ]
+    assert runbooks[0]["incident_id"] == current_id
+    assert runbooks[0]["title"] == "Frontend Service Selector Invalid"
+
+
+def test_refresh_migrates_existing_timestamp_prefixed_runbook_path(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+    client.patch(
+        f"/incidents/{incident_id}",
+        json={"status": "resolved", "current_status": "Resolved."},
+    )
+    generated = client.post(f"/incidents/{incident_id}/runbook").json()
+    stable_path = generated["runbook_path"]
+    old_path = f"{incident_id}-runbook.md"
+    (tmp_path / "runbooks" / old_path).write_text(generated["markdown"], encoding="utf-8")
+    (tmp_path / "runbooks" / stable_path).unlink()
+    record_path = Path(generated["record"]["path"])
+    record_path.write_text(
+        record_path.read_text(encoding="utf-8").replace(stable_path, old_path),
+        encoding="utf-8",
+    )
+
+    refresh_response = client.post(f"/incidents/{incident_id}/runbook")
+
+    assert refresh_response.status_code == 200
+    refreshed = refresh_response.json()
+    assert refreshed["runbook_path"] == stable_path
+    assert refreshed["pending_path"] == "frontend-service-selector-invalid-runbook.pending.md"
+    assert refreshed["record"]["metadata"]["generated_runbook"]["path"] == stable_path
+    assert (tmp_path / "runbooks" / stable_path).exists()
 
 
 def test_concurrent_timeline_appends_do_not_drop_updates(tmp_path: Path) -> None:

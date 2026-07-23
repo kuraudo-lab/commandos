@@ -254,7 +254,7 @@ def test_investigation_loads_approved_runbook_context_into_prompt() -> None:
         runbook_context={
             record["id"]: [
                 {
-                    "runbook_path": "2026-07-13T12-00-00Z-frontend-service-selector-invalid-runbook.md",
+                    "runbook_path": "frontend-service-selector-invalid-runbook.md",
                     "source_incident_id": "2026-07-13T12-00-00Z-frontend-service-selector-invalid",
                     "title": "Frontend proxy Service has no endpoints",
                     "affected_service": "frontend-proxy",

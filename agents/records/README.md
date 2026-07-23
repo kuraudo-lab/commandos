@@ -52,7 +52,7 @@ Required fields:
 
 ```yaml
 generated_runbook:
-  path: 2026-07-13T12-00-00Z-frontend-service-selector-invalid-runbook.md
+  path: frontend-service-selector-invalid-runbook.md
   generated_at: "2026-07-13T12:21:00Z"
   review_state: candidate
   approved_at: null

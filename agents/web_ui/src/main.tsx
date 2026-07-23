@@ -302,9 +302,15 @@ function App() {
       return;
     }
     setError("");
-    const incidentId = incidentIdFromRunbookPath(path);
+    let summary = runbooks.find((item) => item.runbook_path === path);
+    if (!summary) {
+      const data = await api.runbooks();
+      setRunbooks(data.runbooks);
+      summary = data.runbooks.find((item) => item.runbook_path === path);
+    }
+    const incidentId = selectedId || summary?.incident_id || incidentIdFromRunbookPath(path);
     if (!incidentId) {
-      throw new Error(`cannot derive source incident from runbook path: ${path}`);
+      throw new Error(`cannot find source incident for runbook path: ${path}`);
     }
     const [data, payload] = await Promise.all([api.get(incidentId), api.getRunbookPayload(incidentId)]);
     setRecord(data);
@@ -1056,38 +1062,7 @@ function IncidentDetail({
             </Panel>
           )}
 
-          <div className="grid gap-4 xl:grid-cols-[1.2fr_.8fr]">
-            <Panel title="Timeline">
-              <div className="space-y-2">
-                {parsed.timeline.map((item, index) => (
-                  <div key={index} className="grid grid-cols-[150px_130px_110px_1fr] gap-2 rounded-md border border-zinc-200 bg-zinc-50 p-2 text-sm">
-                    <span className="text-zinc-500">{formatTime(item.time)}</span>
-                    <span className="font-medium">{item.role}</span>
-                    <StatusBadge status={item.status} />
-                    <span>{item.text}</span>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-            <Panel title="Agent assignments">
-              <div className="grid gap-2">
-                {Object.entries(metadata.roles || {}).map(([slot, role]) => (
-                  <div key={slot} className="flex items-center justify-between rounded-md border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm">
-                    <span className="text-zinc-500">{slot}</span>
-                    <span className="font-medium">{String(role)}</span>
-                  </div>
-                ))}
-              </div>
-            </Panel>
-          </div>
-
-          <div className="grid gap-4 xl:grid-cols-2">
-            <TablePanel title="Decisions" rows={parsed.decisions} />
-            <TablePanel title="Actions" rows={parsed.actions} />
-            <TablePanel title="Approvals" rows={parsed.approvals} />
-            <TablePanel title="Evidence" rows={parsed.evidence} />
-            <TablePanel title="Communications" rows={parsed.communications} />
-          </div>
+          <ActivityTimelinePanel parsed={parsed} />
         </>
       ) : visibleTab === "postmortem" ? (
         <Panel title="Post-incident report">
@@ -1227,7 +1202,7 @@ function RunbookList({
         >
           <div className="mb-2 flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <div className="truncate text-sm font-semibold">{runbook.title}</div>
+              <div className="truncate text-sm font-semibold">{runbookSummaryTitle(runbook)}</div>
               <div className="mt-1 truncate text-xs text-zinc-500">{runbook.runbook_path}</div>
             </div>
             <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">
@@ -1321,7 +1296,7 @@ function RunbooksIndex({
             className="grid gap-1 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-left hover:border-zinc-500"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium">{runbook.title}</span>
+              <span className="font-medium">{runbookSummaryTitle(runbook)}</span>
               <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">
                 {runbook.review_state}
               </span>
@@ -1334,6 +1309,14 @@ function RunbooksIndex({
       </div>
     </Panel>
   );
+}
+
+function runbookSummaryTitle(runbook: RunbookSummary): string {
+  const title = runbook.title.trim();
+  if (title && !title.startsWith(runbook.incident_id) && !title.slice(0, 4).match(/^\d{4}$/)) {
+    return title;
+  }
+  return humanizeRunbookPath(runbook.runbook_path);
 }
 
 function ReportResourcePage({
@@ -1402,15 +1385,14 @@ function RunbookResourcePage({
 }) {
   const metadata = record?.metadata ?? {};
   const canGenerate = metadata.status === "resolved" || metadata.status === "closed";
+  const title = runbookDisplayTitle(runbook?.markdown, runbook?.runbook_path || runbookPath || "");
   return (
     <div className="space-y-4">
       <Panel>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="mb-2 text-sm font-medium text-zinc-500">Runbook</div>
-            <h2 className="break-words text-xl font-semibold">
-              {runbook?.runbook_path || runbookPath || "Runbook"}
-            </h2>
+            <h2 className="break-words text-xl font-semibold">{title}</h2>
             {record && (
               <p className="mt-1 text-sm text-zinc-500">
                 Source incident{" "}
@@ -1450,6 +1432,26 @@ function RunbookResourcePage({
       )}
     </div>
   );
+}
+
+function runbookDisplayTitle(markdown: string | undefined, path: string): string {
+  const markdownTitle = markdown
+    ?.split("\n")
+    .map((line) => line.trim())
+    .find((line) => line.startsWith("# Runbook: "));
+  if (markdownTitle) return markdownTitle.replace(/^# Runbook:\s*/, "");
+  if (!path) return "Runbook";
+  return humanizeRunbookPath(path);
+}
+
+function humanizeRunbookPath(path: string): string {
+  const base = path
+    .replace(/\.pending\.md$/, "")
+    .replace(/\.md$/, "")
+    .replace(/-runbook$/, "");
+  const words = base.split(/[-_.:]+/).filter(Boolean);
+  if (!words.length) return "Runbook";
+  return words.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
 }
 
 function RunbookPanel({
@@ -1775,6 +1777,332 @@ function TablePanel({ title, rows }: { title: string; rows: Array<Record<string,
   );
 }
 
+type ActivityEvent = {
+  id: string;
+  time: string;
+  role: string;
+  status: string;
+  type: string;
+  summary: string;
+  details: Array<{ label: string; value: string; code?: boolean }>;
+};
+
+function ActivityTimelinePanel({ parsed }: { parsed: ParsedRecord }) {
+  const [selected, setSelected] = useState<ActivityEvent | null>(null);
+  const events = buildActivityEvents(parsed);
+  return (
+    <Panel title="Timeline">
+      {events.length > 0 ? (
+        <div className="overflow-auto rounded-md border border-zinc-200">
+          <table className="min-w-[980px] w-full border-collapse text-left text-sm">
+            <thead className="bg-zinc-100 text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                <th className="w-36 border-b border-zinc-200 px-3 py-2 font-semibold">Time</th>
+                <th className="w-32 border-b border-zinc-200 px-3 py-2 font-semibold">Role</th>
+                <th className="w-28 border-b border-zinc-200 px-3 py-2 font-semibold">Type</th>
+                <th className="w-32 border-b border-zinc-200 px-3 py-2 font-semibold">State</th>
+                <th className="border-b border-zinc-200 px-3 py-2 font-semibold">Event</th>
+                <th className="w-20 border-b border-zinc-200 px-3 py-2 font-semibold"></th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((event) => (
+                <tr key={event.id} className="border-b border-zinc-100 last:border-b-0">
+                  <td className="px-3 py-3 align-top text-xs text-zinc-500">{formatTime(event.time)}</td>
+                  <td className="px-3 py-3 align-top font-medium">{event.role || "unknown"}</td>
+                  <td className="px-3 py-3 align-top">
+                    <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">
+                      {event.type}
+                    </span>
+                  </td>
+                  <td className="px-3 py-3 align-top">
+                    <StatusBadge status={event.status} />
+                  </td>
+                  <td className="min-w-0 px-3 py-3 align-top">
+                    <EventSummary event={event} />
+                  </td>
+                  <td className="px-3 py-3 align-top">
+                    {eventNeedsDialog(event) && (
+                      <button
+                        type="button"
+                        className="rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
+                        onClick={() => setSelected(event)}
+                      >
+                        View
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <div className="text-sm text-zinc-500">No timeline entries.</div>
+      )}
+      {selected && <ActivityEventDialog event={selected} onClose={() => setSelected(null)} />}
+    </Panel>
+  );
+}
+
+function EventSummary({ event }: { event: ActivityEvent }) {
+  const compact = compactEventText(event.summary);
+  return <div className="leading-6">{renderInlineMarkdown(compact)}</div>;
+}
+
+function ActivityEventDialog({ event, onClose }: { event: ActivityEvent; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4">
+      <div className="max-h-[85vh] w-full max-w-4xl overflow-hidden rounded-md border border-zinc-300 bg-white shadow-xl">
+        <div className="flex items-start justify-between gap-4 border-b border-zinc-200 p-4">
+          <div className="min-w-0">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="rounded bg-zinc-100 px-2 py-1 text-xs font-medium text-zinc-700">{event.type}</span>
+              <StatusBadge status={event.status} />
+              <span className="text-xs text-zinc-500">{formatTime(event.time)}</span>
+              <span className="text-xs font-medium text-zinc-700">{event.role}</span>
+            </div>
+            <h3 className="break-words text-lg font-semibold">{plainText(compactEventText(event.summary))}</h3>
+          </div>
+          <button
+            type="button"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-600 hover:bg-zinc-50"
+            onClick={onClose}
+            aria-label="Close details"
+            title="Close details"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        <div className="max-h-[70vh] overflow-auto p-4">
+          <div className="grid gap-4">
+            {event.details.map((detail) => (
+              <div key={detail.label} className="grid gap-1">
+                <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{detail.label}</div>
+                {detail.code ? (
+                  <pre className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-50">
+                    {detail.value}
+                  </pre>
+                ) : (
+                  <FormattedDetailText text={detail.value} />
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FormattedDetailText({ text }: { text: string }) {
+  const blocks = detailTextBlocks(text);
+  return (
+    <div className="grid gap-2 text-sm leading-6 text-zinc-800">
+      {blocks.map((block, index) => {
+        if (block.type === "code") {
+          return (
+            <pre key={index} className="overflow-auto rounded-md bg-zinc-950 p-3 font-mono text-xs leading-5 text-zinc-50">
+              {block.text}
+            </pre>
+          );
+        }
+        if (block.type === "list") {
+          return (
+            <ol key={index} className="list-decimal space-y-1 pl-5">
+              {block.items.map((item, itemIndex) => (
+                <li key={itemIndex}>{renderInlineMarkdown(item)}</li>
+              ))}
+            </ol>
+          );
+        }
+        return <p key={index}>{renderInlineMarkdown(block.text)}</p>;
+      })}
+    </div>
+  );
+}
+
+function buildActivityEvents(parsed: ParsedRecord): ActivityEvent[] {
+  const events: ActivityEvent[] = [];
+  parsed.timeline.forEach((item, index) => {
+    events.push({
+      id: `timeline-${index}`,
+      time: item.time,
+      role: item.role,
+      status: item.status,
+      type: "timeline",
+      summary: item.text,
+      details: [{ label: "Timeline entry", value: item.text }],
+    });
+  });
+  parsed.decisions.forEach((row, index) => {
+    events.push({
+      id: `decision-${index}`,
+      time: row.Time || "",
+      role: row.Role || "",
+      status: "decision",
+      type: "decision",
+      summary: row.Decision || "",
+      details: detailRows([
+        ["Decision", row.Decision],
+        ["Rationale", row.Rationale],
+        ["Outcome", row.Outcome],
+      ]),
+    });
+  });
+  parsed.actions.forEach((row, index) => {
+    events.push({
+      id: `action-${index}`,
+      time: row.Time || "",
+      role: row.Role || "",
+      status: resultStatus(row.Result),
+      type: "action",
+      summary: row.Action || row.Result || "",
+      details: detailRows([
+        ["Action", row.Action],
+        ["Command", row.Command, true],
+        ["Result", row.Result],
+      ]),
+    });
+  });
+  parsed.approvals.forEach((row, index) => {
+    const decision = row.Decision || "pending";
+    events.push({
+      id: `approval-${index}`,
+      time: row["Decision At"] || row["Requested At"] || "",
+      role: row.Approver || row["Requested By"] || "",
+      status: decision || "pending",
+      type: "approval",
+      summary: `${row.Action || "Approval"} ${decision ? `(${decision})` : ""}`.trim(),
+      details: detailRows([
+        ["Requested at", row["Requested At"]],
+        ["Requested by", row["Requested By"]],
+        ["Action", row.Action],
+        ["Approver", row.Approver],
+        ["Decision at", row["Decision At"]],
+        ["Decision", row.Decision],
+        ["Notes", row.Notes],
+      ]),
+    });
+  });
+  parsed.evidence.forEach((row, index) => {
+    events.push({
+      id: `evidence-${index}`,
+      time: row.Time || "",
+      role: row.Role || "",
+      status: row.Type || "evidence",
+      type: "evidence",
+      summary: row.Summary || row.Reference || "",
+      details: detailRows([
+        ["Type", row.Type],
+        ["Reference", row.Reference, looksLikeCommand(row.Reference || "")],
+        ["Summary", row.Summary],
+      ]),
+    });
+  });
+  parsed.communications.forEach((row, index) => {
+    events.push({
+      id: `communication-${index}`,
+      time: row.Time || "",
+      role: row.Role || "",
+      status: row.Audience || "communication",
+      type: "communication",
+      summary: row.Message || "",
+      details: detailRows([
+        ["Audience", row.Audience],
+        ["Message", row.Message],
+      ]),
+    });
+  });
+  return events.sort((a, b) => eventSortKey(a).localeCompare(eventSortKey(b)));
+}
+
+function detailRows(rows: Array<[string, string | undefined, boolean?]>): ActivityEvent["details"] {
+  return rows
+    .filter(([, value]) => Boolean(value))
+    .map(([label, value, code]) => ({ label, value: value || "", code: Boolean(code) }));
+}
+
+function eventSortKey(event: ActivityEvent): string {
+  return `${normalizeSortTime(event.time)}-${event.id}`;
+}
+
+function normalizeSortTime(value: string): string {
+  const timestamp = Date.parse(value);
+  if (Number.isNaN(timestamp)) return value || "9999";
+  return new Date(timestamp).toISOString();
+}
+
+function resultStatus(result: string): string {
+  const lower = (result || "").toLowerCase();
+  if (lower.startsWith("failed") || lower.includes(" rejected")) return "blocked";
+  if (lower.includes("pending") || lower.includes("awaiting")) return "awaiting_approval";
+  if (lower.includes("recovered") || lower.includes("restored") || lower.includes("cleared")) return "resolved";
+  return "action";
+}
+
+function eventNeedsDialog(event: ActivityEvent): boolean {
+  return (
+    event.summary.length > 150 ||
+    event.details.length > 1 ||
+    event.details.some((detail) => detail.code || detail.value.length > 120 || hasStructuredText(detail.value))
+  );
+}
+
+function compactEventText(text: string): string {
+  const cleaned = text.replace(/\s+/g, " ").trim();
+  if (cleaned.length <= 180) return cleaned;
+  return `${cleaned.slice(0, 177).trim()}...`;
+}
+
+function plainText(text: string): string {
+  return text.replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1");
+}
+
+type DetailBlock =
+  | { type: "paragraph"; text: string }
+  | { type: "list"; items: string[] }
+  | { type: "code"; text: string };
+
+function detailTextBlocks(text: string): DetailBlock[] {
+  const blocks: DetailBlock[] = [];
+  const structured = extractBracketedList(text);
+  if (structured.before) blocks.push({ type: "paragraph", text: structured.before });
+  structured.lists.forEach((items) => blocks.push({ type: "list", items }));
+  if (structured.after) blocks.push({ type: "paragraph", text: structured.after });
+  if (blocks.length > 0) return blocks;
+  if (looksLikeCommand(text)) return [{ type: "code", text }];
+  return text
+    .split(/\n{2,}/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .map((part) => ({ type: "paragraph", text: part }));
+}
+
+function extractBracketedList(text: string): { before: string; lists: string[][]; after: string } {
+  const listMatches = Array.from(text.matchAll(/(?:steps|scripts|commands?):?\s*=?\s*\[([^\]]+)\]/gi));
+  if (listMatches.length === 0) return { before: "", lists: [], after: "" };
+  const first = listMatches[0];
+  const last = listMatches[listMatches.length - 1];
+  const before = text.slice(0, first.index).trim();
+  const after = text.slice((last.index || 0) + last[0].length).trim();
+  const lists = listMatches.map((match) =>
+    match[1]
+      .split(/;\s*(?=\d+\.|\w)|\s+\|\s+/)
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+  return { before, lists, after };
+}
+
+function hasStructuredText(text: string): boolean {
+  return /(?:steps|scripts|commands?):?\s*=?\s*\[[^\]]+\]/i.test(text) || looksLikeCommand(text);
+}
+
+function looksLikeCommand(text: string): boolean {
+  return /(^|\s)(kubectl|helm|make|chaos\/|\.\/scripts\/)/.test(text);
+}
+
 function MarkdownReport({
   markdown,
   comments = [],
@@ -2031,6 +2359,17 @@ function StatusBadge({ status }: { status: string }) {
     resolved: "bg-emerald-100 text-emerald-800",
     closed: "bg-zinc-200 text-zinc-700",
     blocked: "bg-red-100 text-red-800",
+    action: "bg-blue-100 text-blue-800",
+    approval: "bg-amber-100 text-amber-900",
+    approved: "bg-emerald-100 text-emerald-800",
+    rejected: "bg-red-100 text-red-800",
+    pending: "bg-amber-100 text-amber-900",
+    decision: "bg-purple-100 text-purple-800",
+    evidence: "bg-teal-100 text-teal-800",
+    communication: "bg-slate-100 text-slate-800",
+    prometheus: "bg-teal-100 text-teal-800",
+    public: "bg-slate-100 text-slate-800",
+    internal: "bg-zinc-100 text-zinc-700",
   };
   return (
     <span className={`inline-flex w-fit rounded px-2 py-1 text-xs font-medium ${palette[status] || "bg-zinc-100 text-zinc-700"}`}>

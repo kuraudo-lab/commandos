@@ -222,15 +222,20 @@ class MarkdownRecordStore:
 
     def list_runbooks(self) -> list[RunbookSummary]:
         runbooks: list[RunbookSummary] = []
+        seen_keys: set[str] = set()
         for record in self._records_by_created_at_desc():
             metadata = record.metadata
             runbook = metadata.get("generated_runbook")
             if not isinstance(runbook, dict) or not runbook.get("path"):
                 continue
+            key = stable_runbook_path(metadata)
+            if key in seen_keys:
+                continue
+            seen_keys.add(key)
             runbooks.append(
                 RunbookSummary(
                     incident_id=record.id,
-                    title=metadata["title"],
+                    title=runbook_title(metadata),
                     runbook_path=runbook["path"],
                     review_state=runbook.get("review_state") or "candidate",
                     pending_path=runbook.get("pending_path"),
@@ -249,6 +254,7 @@ class MarkdownRecordStore:
         target_metadata = target.metadata
         target_service = str(target_metadata.get("affected_service") or "")
         target_incident_type = str(target_metadata.get("incident_type_id") or "")
+        pending_keys = self._pending_runbook_keys()
         exact_matches: list[tuple[int, str, RunbookContextItem]] = []
         service_matches: list[tuple[int, str, RunbookContextItem]] = []
         for record in self._records_by_created_at_desc():
@@ -259,6 +265,8 @@ class MarkdownRecordStore:
             if not isinstance(runbook, dict) or runbook.get("review_state") != "approved":
                 continue
             if runbook.get("pending_path"):
+                continue
+            if stable_runbook_path(metadata) in pending_keys:
                 continue
             runbook_path = runbook.get("path")
             if not isinstance(runbook_path, str) or not runbook_path:
@@ -284,7 +292,7 @@ class MarkdownRecordStore:
                 item = RunbookContextItem(
                     runbook_path=runbook_path,
                     source_incident_id=record.id,
-                    title=str(metadata.get("title") or runbook_path),
+                    title=runbook_title(metadata),
                     affected_service=source_service,
                     incident_type_id=source_incident_type,
                     review_state="approved",
@@ -590,24 +598,30 @@ class MarkdownRecordStore:
                     f"cannot generate runbook for incident {incident_id} "
                     f"with status {metadata.get('status')}"
                 )
-            runbook_path = f"{incident_id}-runbook.md"
             generated_at = runbook_timestamp(metadata)
+            existing = metadata.get("generated_runbook") or {}
+            if not existing.get("path"):
+                existing = self._find_existing_runbook_for_refresh(metadata, incident_id) or {}
+            runbook_path = stable_runbook_path(metadata)
             generated_markdown = render_runbook(
                 metadata,
                 body,
                 self._synthesize_runbook(metadata, body),
                 generated_at,
             )
-            existing = metadata.get("generated_runbook") or {}
-            has_existing_runbook = bool(existing.get("path")) and self._runbook_path(runbook_path).exists()
+            existing_source_path = self._existing_runbook_source_path(existing, runbook_path)
+            has_existing_runbook = existing_source_path is not None
             current_state = existing.get("review_state") or "candidate"
             comments = self._read_runbook_comments(incident_id)
             pending_path = None
             pending_markdown = None
             diff_markdown = None
             if has_existing_runbook:
+                current_markdown = self.get_runbook(existing_source_path)
+                if existing_source_path != runbook_path:
+                    self._write_runbook(runbook_path, current_markdown)
                 current_markdown = self.get_runbook(runbook_path)
-                pending_path = f"{incident_id}-runbook.pending.md"
+                pending_path = pending_runbook_path(runbook_path)
                 pending_markdown = generated_markdown
                 diff_markdown = render_markdown_diff(runbook_path, pending_path, current_markdown, pending_markdown)
                 self._write_runbook(pending_path, pending_markdown)
@@ -856,6 +870,60 @@ class MarkdownRecordStore:
             raise RecordNotFoundError(f"runbook for {incident_id}")
         return info
 
+    def _existing_runbook_source_path(
+        self,
+        existing: dict,
+        stable_path: str,
+    ) -> str | None:
+        existing_path = existing.get("path")
+        try:
+            if isinstance(existing_path, str) and self._runbook_path(existing_path).exists():
+                return existing_path
+            if self._runbook_path(stable_path).exists():
+                return stable_path
+        except InvalidRecordIdError:
+            return None
+        return None
+
+    def _pending_runbook_keys(self) -> set[str]:
+        keys: set[str] = set()
+        for record in self._records_by_created_at_desc():
+            runbook = record.metadata.get("generated_runbook")
+            if isinstance(runbook, dict) and runbook.get("pending_path"):
+                keys.add(stable_runbook_path(record.metadata))
+        return keys
+
+    def _find_existing_runbook_for_refresh(
+        self,
+        target_metadata: dict,
+        target_incident_id: str,
+    ) -> dict | None:
+        target_service = str(target_metadata.get("affected_service") or "")
+        target_incident_type = str(target_metadata.get("incident_type_id") or "")
+        matches: list[tuple[str, dict]] = []
+        for record in self._records_by_created_at_desc():
+            if record.id == target_incident_id:
+                continue
+            metadata = record.metadata
+            if str(metadata.get("affected_service") or "") != target_service:
+                continue
+            if str(metadata.get("incident_type_id") or "") != target_incident_type:
+                continue
+            runbook = metadata.get("generated_runbook")
+            if not isinstance(runbook, dict) or not runbook.get("path"):
+                continue
+            if runbook.get("review_state") != "approved":
+                continue
+            try:
+                self.get_runbook(runbook["path"])
+            except (InvalidRecordIdError, RecordNotFoundError):
+                continue
+            matches.append((str(runbook.get("approved_at") or runbook.get("generated_at") or ""), runbook))
+        if not matches:
+            return None
+        matches.sort(key=lambda item: item[0], reverse=True)
+        return dict(matches[0][1])
+
 
 def file_safe_timestamp(timestamp: str) -> str:
     return timestamp.replace(":", "-")
@@ -1017,7 +1085,7 @@ def render_runbook(
     signals = metadata.get("signals") or []
     resources = metadata.get("resources") or []
     commands = allowed_generated_commands(synthesized.get("commands") or [], actions, approvals)
-    title = metadata.get("title") or metadata.get("id") or "Incident"
+    title = runbook_title(metadata)
     sections = [
         f"# Runbook: {title}",
         "",
@@ -1115,6 +1183,37 @@ def render_markdown_diff(
 
 def runbook_timestamp(metadata: dict) -> str:
     return metadata.get("closed_at") or metadata.get("created_at") or metadata.get("first_signal_at") or ""
+
+
+def stable_runbook_path(metadata: dict) -> str:
+    key = str(metadata.get("incident_type_id") or metadata.get("affected_service") or "runbook")
+    slug = re.sub(r"[^A-Za-z0-9_.:-]+", "-", key).strip("-._:")
+    return f"{slug or 'runbook'}-runbook.md"
+
+
+def runbook_title(metadata: dict) -> str:
+    key = str(metadata.get("incident_type_id") or metadata.get("affected_service") or "").strip()
+    if key:
+        return humanize_slug(key)
+    title = str(metadata.get("title") or "").strip()
+    if title and not title[:4].isdigit():
+        return title
+    return "Incident Runbook"
+
+
+def humanize_slug(value: str) -> str:
+    words = [word for word in re.split(r"[-_.:]+", value) if word]
+    if not words:
+        return "Incident Runbook"
+    return " ".join(word[:1].upper() + word[1:] for word in words)
+
+
+def pending_runbook_path(runbook_path: str) -> str:
+    if runbook_path.endswith("-runbook.md"):
+        return runbook_path[: -len(".md")] + ".pending.md"
+    if runbook_path.endswith(".md"):
+        return runbook_path[: -len(".md")] + ".pending.md"
+    return f"{runbook_path}.pending.md"
 
 
 def runbook_context_rank(
