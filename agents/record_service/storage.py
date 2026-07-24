@@ -46,6 +46,28 @@ SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 OPERATIONS_REMEDIATION_APPROVAL_ACTION = "operations-remediation-plan"
 RESOLVE_INCIDENT_APPROVAL_ACTION = "resolve-incident"
 CLOSED_STATUSES = {"closed", "resolved"}
+VALID_INCIDENT_STATUSES = {
+    "detected",
+    "triggered",
+    "triaging",
+    "awaiting_approval",
+    "mitigating",
+    "monitoring",
+    "resolved",
+    "closed",
+    "blocked",
+}
+ALLOWED_INCIDENT_TRANSITIONS = {
+    "detected": {"triggered", "triaging", "mitigating", "blocked", "resolved", "closed"},
+    "triggered": {"triaging", "mitigating", "blocked", "resolved", "closed"},
+    "triaging": {"awaiting_approval", "mitigating", "monitoring", "blocked", "resolved", "closed"},
+    "awaiting_approval": {"triaging", "mitigating", "monitoring", "blocked", "resolved", "closed"},
+    "mitigating": {"triaging", "monitoring", "blocked", "resolved", "closed"},
+    "monitoring": {"awaiting_approval", "triaging", "resolved", "closed"},
+    "blocked": {"triaging", "closed"},
+    "resolved": {"closed", "triaging"},
+    "closed": {"triaging"},
+}
 REPORT_EVIDENCE_GROUPS = {
     "metrics": {"metric", "metrics", "prometheus", "grafana"},
     "logs": {"log", "logs", "loki"},
@@ -323,6 +345,12 @@ class MarkdownRecordStore:
             patch = request.model_dump(exclude_none=True)
             summary = patch.pop("summary", None)
             current_status = patch.pop("current_status", None)
+            if "status" in patch:
+                validate_incident_transition(
+                    incident_id,
+                    str(metadata.get("status") or ""),
+                    str(patch["status"]),
+                )
             metadata.update(patch)
             if summary is not None:
                 body = replace_section_body(body, "Summary", summary)
@@ -400,6 +428,11 @@ class MarkdownRecordStore:
     ) -> IncidentRecord:
         with self._lock_for(incident_id):
             metadata, body = self._read_parts(incident_id)
+            validate_incident_transition(
+                incident_id,
+                str(metadata.get("status") or ""),
+                request.status,
+            )
             metadata["status"] = request.status
             body = append_to_section(
                 body,
@@ -935,6 +968,20 @@ def is_remediation_approval_action(action: str) -> bool:
     )
 
 
+def validate_incident_transition(incident_id: str, current_status: str, next_status: str) -> None:
+    if next_status not in VALID_INCIDENT_STATUSES:
+        raise InvalidIncidentTransitionError(
+            f"unknown incident status {next_status} for incident {incident_id}"
+        )
+    if current_status == next_status:
+        return
+    allowed = ALLOWED_INCIDENT_TRANSITIONS.get(current_status, set())
+    if next_status not in allowed:
+        raise InvalidIncidentTransitionError(
+            f"cannot transition incident {incident_id} from status {current_status} to {next_status}"
+        )
+
+
 def split_front_matter(markdown: str) -> tuple[dict, str]:
     if not markdown.startswith("---\n"):
         raise ValueError("record is missing front matter")
@@ -1015,6 +1062,7 @@ def render_postmortem_report(metadata: dict, body: str) -> str:
         "## Incident Summary",
         "",
         f"- Incident ID: `{metadata.get('id', '')}`",
+        f"- Incident record: [{metadata.get('id', '')}](/incidents/{metadata.get('id', '')})",
         f"- Severity: {metadata.get('severity', '')}",
         f"- Affected service: {metadata.get('affected_service', '')}",
         f"- Environment: {metadata.get('environment', '')}",

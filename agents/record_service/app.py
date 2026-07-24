@@ -101,6 +101,8 @@ def create_app(store: MarkdownRecordStore | None = None) -> FastAPI:
             return record_store.update(incident_id, request)
         except (InvalidRecordIdError, RecordNotFoundError) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except InvalidIncidentTransitionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.post("/incidents/{incident_id}/close", response_model=IncidentRecord)
     def close_incident(incident_id: str, request: CloseIncidentRequest) -> IncidentRecord:
@@ -333,6 +335,8 @@ def _append_or_404(append_method, incident_id: str, request) -> IncidentRecord:
         return append_method(incident_id, request)
     except (InvalidRecordIdError, RecordNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidIncidentTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _runbook_response(incident_id: str, payload) -> RunbookResponse:

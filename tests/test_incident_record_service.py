@@ -369,6 +369,108 @@ def test_resolve_approval_marks_incident_resolved_and_closed(tmp_path: Path) -> 
     ]
 
 
+def test_invalid_status_transitions_are_rejected(tmp_path: Path) -> None:
+    client = make_client(tmp_path)
+    incident_id = create_incident(client)
+
+    invalid_patch = client.patch(
+        f"/incidents/{incident_id}",
+        json={"status": "monitoring", "current_status": "Skipped investigation and remediation."},
+    )
+    assert invalid_patch.status_code == 409
+    assert "cannot transition incident" in invalid_patch.json()["detail"]
+    assert client.get(f"/incidents/{incident_id}").json()["metadata"]["status"] == "detected"
+
+    assert (
+        client.post(
+            f"/incidents/{incident_id}/approve",
+            json={
+                "approved_at": "2026-07-13T12:00:30Z",
+                "approver": "human_operator",
+                "notes": "Confirmed incident response should start.",
+            },
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"/incidents/{incident_id}/status-updates",
+            json={
+                "timestamp": "2026-07-13T12:01:00Z",
+                "role": "incident_commander",
+                "status": "triaging",
+                "message": "Investigation is underway.",
+            },
+        ).status_code
+        == 200
+    )
+
+    invalid_status_update = client.post(
+        f"/incidents/{incident_id}/status-updates",
+        json={
+            "timestamp": "2026-07-13T12:02:00Z",
+            "role": "incident_commander",
+            "status": "detected",
+            "message": "Attempted to move backward.",
+        },
+    )
+    assert invalid_status_update.status_code == 409
+    record = client.get(f"/incidents/{incident_id}").json()
+    assert record["metadata"]["status"] == "triaging"
+    assert "Attempted to move backward." not in record["markdown"]
+
+
+def test_multiple_active_incidents_progress_independently_under_concurrent_writes(
+    tmp_path: Path,
+) -> None:
+    client = make_client(tmp_path)
+    first_id = create_incident(client)
+    second_payload = create_payload()
+    second_payload["signals"][0]["observed_at"] = "2026-07-13T12:00:01Z"
+    second_payload["incident_type_id"] = "checkout-service-delete"
+    second_payload["affected_service"] = "checkout"
+    second_payload["resources"][0]["name"] = "checkout"
+    second_id = client.post("/incidents", json=second_payload).json()["id"]
+
+    def advance(incident_id: str, offset: int) -> str:
+        response = client.post(
+            f"/incidents/{incident_id}/status-updates",
+            json={
+                "timestamp": f"2026-07-13T12:{offset:02d}:00Z",
+                "role": "incident_commander",
+                "status": "triaging",
+                "message": f"{incident_id} moved to triaging.",
+            },
+        )
+        assert response.status_code == 200
+        response = client.post(
+            f"/incidents/{incident_id}/status-updates",
+            json={
+                "timestamp": f"2026-07-13T12:{offset + 1:02d}:00Z",
+                "role": "incident_commander",
+                "status": "awaiting_approval",
+                "message": f"{incident_id} moved to awaiting approval.",
+            },
+        )
+        assert response.status_code == 200
+        return incident_id
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        results = list(executor.map(lambda args: advance(*args), [(first_id, 1), (second_id, 3)]))
+
+    assert sorted(results) == sorted([first_id, second_id])
+    first_record = client.get(f"/incidents/{first_id}").json()
+    second_record = client.get(f"/incidents/{second_id}").json()
+    assert first_record["metadata"]["status"] == "awaiting_approval"
+    assert second_record["metadata"]["status"] == "awaiting_approval"
+    assert second_id not in first_record["markdown"]
+    assert first_id not in second_record["markdown"]
+    assert {item["id"] for item in client.get("/incidents?status=active").json()["incidents"]} == {
+        first_id,
+        second_id,
+    }
+
+
 def test_generate_postmortem_requires_resolved_or_closed_incident(tmp_path: Path) -> None:
     client = make_client(tmp_path)
     incident_id = create_incident(client)
@@ -441,6 +543,7 @@ def test_generate_postmortem_writes_report_and_links_record(tmp_path: Path) -> N
     payload = response.json()
     assert payload["report_path"] == f"{incident_id}-postmortem.md"
     assert "# Post-Mortem:" in payload["markdown"]
+    assert f"- Incident record: [{incident_id}](/incidents/{incident_id})" in payload["markdown"]
     assert "## Root Cause Analysis" in payload["markdown"]
     assert "The frontend Service selector no longer matched ready pods." in payload["markdown"]
     assert "Blackbox success returned to 1." in payload["markdown"]
