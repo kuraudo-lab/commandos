@@ -1,0 +1,17 @@
+# AWS EKS overlay for the OpenTelemetry Demo.
+#
+# This file is layered after values-local.yaml. It keeps the demo's internal
+# services unchanged and exposes only the frontend proxy through an AWS NLB.
+
+components:
+  frontend-proxy:
+    service:
+      type: LoadBalancer
+      annotations:
+        service.beta.kubernetes.io/aws-load-balancer-type: external
+        service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+        service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+        service.beta.kubernetes.io/aws-load-balancer-healthcheck-protocol: HTTP
+        service.beta.kubernetes.io/aws-load-balancer-healthcheck-path: /
+        service.beta.kubernetes.io/aws-load-balancer-healthcheck-port: traffic-port
+        service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true

@@ -1,0 +1,18 @@
+# AWS EKS overlay for the Loki chart.
+#
+# The lab still runs single-binary Loki with filesystem storage, but the data
+# directory is backed by an EBS gp3 PVC instead of an ephemeral volume.
+
+singleBinary:
+  persistence:
+    enabled: true
+    storageClass: gp3
+    size: 20Gi
+
+loki:
+  commonConfig:
+    path_prefix: /var/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/loki/chunks
+      rules_directory: /var/loki/rules

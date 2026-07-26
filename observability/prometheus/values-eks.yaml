@@ -1,0 +1,9 @@
+# AWS EKS overlay for the Prometheus chart.
+#
+# Requires an EBS CSI-backed StorageClass named gp3.
+
+server:
+  persistentVolume:
+    enabled: true
+    storageClass: gp3
+    size: 20Gi

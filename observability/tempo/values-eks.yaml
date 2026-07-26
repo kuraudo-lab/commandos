@@ -1,0 +1,8 @@
+# AWS EKS overlay for the Tempo chart.
+#
+# Requires an EBS CSI-backed StorageClass named gp3.
+
+persistence:
+  enabled: true
+  storageClassName: gp3
+  size: 20Gi

@@ -4,7 +4,7 @@
 
 这是一个用于在 Kubernetes 上演示 agentic incident management 的可复现实验环境。
 
-当前支持本地 minikube 演示。阿里云部署暂未支持；相关 `ENV=cloud` 工作流仍是后续故事的占位实现。
+当前默认支持本地 minikube 演示。阿里云部署暂未支持；同时仓库提供 AWS EKS 覆盖配置，可把同一套 demo stack 部署到已有 EKS 集群。
 
 ## 本地演示
 
@@ -74,3 +74,58 @@ make down local
 ```
 
 `make down local` 不会删除本地 incident 状态。
+
+## AWS EKS 演示
+
+EKS 工作流假设集群已经创建，并且当前 `kubectl` context 已经指向该集群。集群需要具备：
+
+- 操作机已安装 Helm 和 `kubectl`。
+- EBS CSI 支持的 `gp3` StorageClass。
+- AWS Load Balancer Controller 或 EKS 对带 AWS NLB annotations 的 `Service`
+  对象的负载均衡支持。
+- 足够运行 OpenTelemetry Demo 和 observability stack 的 worker 资源。
+
+部署到当前 EKS context：
+
+```sh
+make up eks
+```
+
+这个命令会复用本地 Helm values，并叠加 EKS 覆盖配置：
+
+- `apps/opentelemetry-demo/values-eks.yaml` 通过 internet-facing AWS Network
+  Load Balancer 暴露 `frontend-proxy`。
+- `observability/*/values-eks.yaml` 为 Prometheus、Loki、Tempo、Grafana 启用
+  `gp3` PVC。
+- `observability/mimir/mimir-eks.yaml` 用 `gp3` PVC 替换 Mimir 的本地
+  `emptyDir`。
+
+查看公开 demo 入口：
+
+```sh
+kubectl get svc frontend-proxy -n otel-demo
+```
+
+Grafana 仍保持 `ClusterIP`，因为 demo 默认账号密码是 `admin` / `admin`。访问时使用端口转发：
+
+```sh
+kubectl port-forward -n observability svc/observability-grafana 3000:80
+```
+
+验证已有 EKS 部署：
+
+```sh
+make verify eks
+```
+
+移除已部署的 release，但不删除集群：
+
+```sh
+make down eks
+```
+
+移除 release 后删除 demo 命名空间：
+
+```sh
+make destroy eks
+```

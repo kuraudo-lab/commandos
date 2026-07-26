@@ -9,9 +9,9 @@ cloud demonstrations. It should deploy sample services, observability tooling,
 incident injection tools, and a multi-agent incident response system in the same
 cluster.
 
-Alibaba Cloud support is not implemented yet. The current supported workflow is
-the local minikube demo; cloud workflow targets are placeholders for later
-stories.
+Alibaba Cloud support is not implemented yet. The local minikube demo remains
+the default workflow, and an AWS EKS deployment overlay is available for running
+the same demo stack on an existing EKS cluster.
 
 ## Demo
 
@@ -109,6 +109,63 @@ make down local
 `make down local` stops the minikube profile. It does not remove local incident
 state.
 
+## AWS EKS Demo
+
+The EKS workflow assumes the cluster already exists and your current `kubectl`
+context points to it. The cluster must have:
+
+- Helm and `kubectl` available on the operator machine.
+- An EBS CSI-backed `gp3` StorageClass.
+- AWS Load Balancer Controller or EKS load balancing support for `Service`
+  objects with AWS NLB annotations.
+- Enough worker capacity for the OpenTelemetry Demo and the observability stack.
+
+Deploy to the current EKS context:
+
+```sh
+make up eks
+```
+
+This reuses the local Helm values and layers EKS overlays on top:
+
+- `apps/opentelemetry-demo/values-eks.yaml` exposes `frontend-proxy` with an
+  internet-facing AWS Network Load Balancer.
+- `observability/*/values-eks.yaml` enables `gp3` PVCs for Prometheus, Loki,
+  Tempo, and Grafana.
+- `observability/mimir/mimir-eks.yaml` replaces Mimir `emptyDir` storage with a
+  `gp3` PVC.
+
+Get the public demo endpoint:
+
+```sh
+kubectl get svc frontend-proxy -n otel-demo
+```
+
+Grafana is intentionally kept as `ClusterIP` because the demo credentials are
+`admin` / `admin`. Use port-forwarding for access:
+
+```sh
+kubectl port-forward -n observability svc/observability-grafana 3000:80
+```
+
+Verify an existing EKS deployment:
+
+```sh
+make verify eks
+```
+
+Remove the deployed releases without deleting the cluster:
+
+```sh
+make down eks
+```
+
+Delete the demo namespaces after removing releases:
+
+```sh
+make destroy eks
+```
+
 ## Requirements
 
 - The whole environment can be set up and torn down with one command to control
@@ -135,7 +192,7 @@ state.
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
 | [0.1](specs/stories/000.1-run-the-system-locally-on-minikube.md) | Run the system locally on minikube | Done | Local minikube startup is now part of `make up/status local` with the qemu2 driver. |
-| [0.2](specs/stories/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | In progress | Local orchestration is consolidated into `make up/down/status/verify/ports-forward/serve local`; cloud orchestration is still pending. |
+| [0.2](specs/stories/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | In progress | Local orchestration is consolidated into `make up/down/status/verify/ports-forward/serve local`; EKS orchestration is available for existing clusters. |
 | [1](specs/stories/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | [2](specs/stories/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm as part of `make up local` and is verified by `make verify local`. |
 | [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, Mimir, and an OTel collector through `make up local`; Prometheus remote-writes metrics to Mimir and Grafana queries Mimir. |

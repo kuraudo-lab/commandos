@@ -1,0 +1,12 @@
+# AWS EKS overlay for the Grafana chart.
+#
+# Grafana stays ClusterIP because the demo uses admin/admin credentials.
+# Access it with kubectl port-forward or add a separately secured ingress.
+
+persistence:
+  enabled: true
+  storageClassName: gp3
+  size: 5Gi
+
+deploymentStrategy:
+  type: Recreate
