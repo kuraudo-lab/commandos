@@ -67,11 +67,10 @@ Implementation notes:
 - The Story 3 Grafana is separate from the Grafana bundled inside the
   OpenTelemetry Demo. Use the Story 3 Grafana for incident-management views.
 
-- The local profile uses Prometheus as the metrics backend instead of Mimir.
-  Full distributed Mimir is a better fit for the later cloud profile; on the
-  current laptop-sized minikube profile it adds too many components for the
-  demo's risk/benefit. Grafana is provisioned so the metrics datasource remains
-  Prometheus-compatible and can be swapped to Mimir later.
+- The local profile keeps Prometheus for scraping and alert rules, then
+  remote-writes metrics to a single-process Mimir deployment. Grafana uses Mimir
+  as its default Prometheus-compatible datasource, and Tempo service graph and
+  span metrics are also remote-written to Mimir.
 
 - The local OpenTelemetry Demo is connected to the observability namespace with:
 
@@ -92,7 +91,8 @@ Implementation notes:
 
 - Logs are also collected from Kubernetes pod log files by the observability
   OpenTelemetry Collector and exported to Loki. Metrics are exported to the
-  Story 3 Prometheus OTLP receiver. Traces are exported to Tempo.
+  Story 3 Prometheus OTLP receiver and then remote-written to Mimir. Traces are
+  exported to Tempo, and Tempo-generated metrics are remote-written to Mimir.
 
 - Dashboards are provisioned as code through
   `observability/grafana/values-local.yaml`. The initial dashboard is
