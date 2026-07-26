@@ -1,11 +1,17 @@
 # Commandos: Agentic Incident Management
 
+[中文说明](README_zh.md)
+
 Build a reproducible lab for agentic incident management on Kubernetes.
 
 The lab should run locally on minikube for development and on Alibaba Cloud for
 cloud demonstrations. It should deploy sample services, observability tooling,
 incident injection tools, and a multi-agent incident response system in the same
 cluster.
+
+Alibaba Cloud support is not implemented yet. The current supported workflow is
+the local minikube demo; cloud workflow targets are placeholders for later
+stories.
 
 ## Demo
 
