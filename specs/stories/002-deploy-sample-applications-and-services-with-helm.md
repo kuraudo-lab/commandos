@@ -72,7 +72,7 @@ Implementation notes:
 - Forward the demo frontend with:
 
   ```sh
-  make ports local
+  make ports-forward local
   ```
 
 - The initial local deployment uses

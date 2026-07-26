@@ -21,18 +21,24 @@ grafana.ini:
 datasources:
   datasources.yaml:
     apiVersion: 1
-    datasources:
+    deleteDatasources:
       - name: Prometheus
-        uid: prometheus
+        orgId: 1
+    datasources:
+      - name: Mimir
+        uid: mimir
         type: prometheus
         access: proxy
-        url: http://observability-prometheus-server
+        url: http://observability-mimir:9009/prometheus
         isDefault: true
         jsonData:
           httpMethod: POST
+          httpHeaderName1: X-Scope-OrgID
           exemplarTraceIdDestinations:
             - datasourceUid: tempo
               name: trace_id
+        secureJsonData:
+          httpHeaderValue1: sre
       - name: Loki
         uid: loki
         type: loki
@@ -48,16 +54,16 @@ datasources:
         uid: tempo
         type: tempo
         access: proxy
-        url: http://observability-tempo:3100
+        url: http://observability-tempo:3200
         jsonData:
           tracesToLogsV2:
             datasourceUid: loki
             filterByTraceID: true
             filterBySpanID: false
           tracesToMetrics:
-            datasourceUid: prometheus
+            datasourceUid: mimir
           serviceMap:
-            datasourceUid: prometheus
+            datasourceUid: mimir
 
 dashboardProviders:
   dashboardproviders.yaml:
@@ -97,22 +103,22 @@ dashboards:
           "links": [],
           "panels": [
             {
-              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "datasource": {"type": "prometheus", "uid": "mimir"},
               "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "barAlignment": 0, "lineWidth": 1, "fillOpacity": 10, "gradientMode": "none", "spanNulls": false, "insertNulls": false, "showPoints": "never", "pointSize": 5, "stacking": {"mode": "none", "group": "A"}, "axisPlacement": "auto", "axisLabel": "", "axisColorMode": "text", "axisBorderShow": false, "scaleDistribution": {"type": "linear"}, "axisCenteredZero": false, "hideFrom": {"tooltip": false, "viz": false, "legend": false}, "thresholdsStyle": {"mode": "off"}}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []},
               "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
               "id": 1,
               "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-              "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "editorMode": "code", "expr": "sum by (service_name) (rate(http_server_duration_milliseconds_count{service_namespace=\"otel-demo\"}[5m]))", "legendFormat": "{{service_name}}", "range": true, "refId": "A"}],
+              "targets": [{"datasource": {"type": "prometheus", "uid": "mimir"}, "editorMode": "code", "expr": "sum by (service_name) (rate(http_server_duration_milliseconds_count{service_namespace=\"otel-demo\"}[5m]))", "legendFormat": "{{service_name}}", "range": true, "refId": "A"}],
               "title": "Request Rate by Service",
               "type": "timeseries"
             },
             {
-              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "datasource": {"type": "prometheus", "uid": "mimir"},
               "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "barAlignment": 0, "lineWidth": 1, "fillOpacity": 10, "gradientMode": "none", "spanNulls": false, "insertNulls": false, "showPoints": "never", "pointSize": 5, "stacking": {"mode": "none", "group": "A"}, "axisPlacement": "auto", "axisLabel": "ms", "axisColorMode": "text", "axisBorderShow": false, "scaleDistribution": {"type": "linear"}, "axisCenteredZero": false, "hideFrom": {"tooltip": false, "viz": false, "legend": false}, "thresholdsStyle": {"mode": "off"}}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1000}]}}, "overrides": []},
               "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
               "id": 2,
               "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-              "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_duration_milliseconds_bucket{service_namespace=\"otel-demo\"}[5m])))", "legendFormat": "{{service_name}}", "range": true, "refId": "A"}],
+              "targets": [{"datasource": {"type": "prometheus", "uid": "mimir"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le, service_name) (rate(http_server_duration_milliseconds_bucket{service_namespace=\"otel-demo\"}[5m])))", "legendFormat": "{{service_name}}", "range": true, "refId": "A"}],
               "title": "HTTP p95 Latency",
               "type": "timeseries"
             },
@@ -134,22 +140,50 @@ dashboards:
               "type": "table"
             },
             {
-              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "datasource": {"type": "tempo", "uid": "tempo"},
+              "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+              "id": 7,
+              "targets": [{"datasource": {"type": "tempo", "uid": "tempo"}, "filters": [], "limit": 50, "query": "", "queryType": "nativeSearch", "refId": "A", "tableType": "traces"}],
+              "title": "Recent Traces",
+              "type": "table"
+            },
+            {
+              "datasource": {"type": "prometheus", "uid": "mimir"},
+              "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "barAlignment": 0, "lineWidth": 1, "fillOpacity": 10, "gradientMode": "none", "spanNulls": false, "insertNulls": false, "showPoints": "never", "pointSize": 5, "stacking": {"mode": "none", "group": "A"}, "axisPlacement": "auto", "axisLabel": "spans/s", "axisColorMode": "text", "axisBorderShow": false, "scaleDistribution": {"type": "linear"}, "axisCenteredZero": false, "hideFrom": {"tooltip": false, "viz": false, "legend": false}, "thresholdsStyle": {"mode": "off"}}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []},
+              "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+              "id": 8,
+              "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
+              "targets": [{"datasource": {"type": "prometheus", "uid": "mimir"}, "editorMode": "code", "expr": "sum by (service_name) (rate(traces_span_metrics_calls_total[5m]))", "legendFormat": "{{service_name}}", "range": true, "refId": "A"}],
+              "title": "Trace Rate by Service",
+              "type": "timeseries"
+            },
+            {
+              "datasource": {"type": "prometheus", "uid": "mimir"},
+              "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "barAlignment": 0, "lineWidth": 1, "fillOpacity": 10, "gradientMode": "none", "spanNulls": false, "insertNulls": false, "showPoints": "never", "pointSize": 5, "stacking": {"mode": "none", "group": "A"}, "axisPlacement": "auto", "axisLabel": "ms", "axisColorMode": "text", "axisBorderShow": false, "scaleDistribution": {"type": "linear"}, "axisCenteredZero": false, "hideFrom": {"tooltip": false, "viz": false, "legend": false}, "thresholdsStyle": {"mode": "off"}}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "red", "value": 1000}]}}, "overrides": []},
+              "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+              "id": 9,
+              "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
+              "targets": [{"datasource": {"type": "prometheus", "uid": "mimir"}, "editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le, service_name) (rate(traces_span_metrics_duration_milliseconds_bucket[5m])))", "legendFormat": "{{service_name}}", "range": true, "refId": "A"}],
+              "title": "Trace p95 Duration",
+              "type": "timeseries"
+            },
+            {
+              "datasource": {"type": "prometheus", "uid": "mimir"},
               "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "barAlignment": 0, "lineWidth": 1, "fillOpacity": 10, "gradientMode": "none", "spanNulls": false, "insertNulls": false, "showPoints": "never", "pointSize": 5, "stacking": {"mode": "none", "group": "A"}, "axisPlacement": "auto", "axisLabel": "", "axisColorMode": "text", "axisBorderShow": false, "scaleDistribution": {"type": "linear"}, "axisCenteredZero": false, "hideFrom": {"tooltip": false, "viz": false, "legend": false}, "thresholdsStyle": {"mode": "off"}}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []},
-              "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+              "gridPos": {"h": 8, "w": 12, "x": 0, "y": 32},
               "id": 5,
               "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-              "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "editorMode": "code", "expr": "{__name__=~\"postgresql_.*\", service_namespace=\"otel-demo\"}", "legendFormat": "{{__name__}}", "range": true, "refId": "A"}],
+              "targets": [{"datasource": {"type": "prometheus", "uid": "mimir"}, "editorMode": "code", "expr": "{__name__=~\"postgresql_.*\", service_namespace=\"otel-demo\"}", "legendFormat": "{{__name__}}", "range": true, "refId": "A"}],
               "title": "PostgreSQL Metrics",
               "type": "timeseries"
             },
             {
-              "datasource": {"type": "prometheus", "uid": "prometheus"},
+              "datasource": {"type": "prometheus", "uid": "mimir"},
               "fieldConfig": {"defaults": {"color": {"mode": "palette-classic"}, "custom": {"drawStyle": "line", "lineInterpolation": "linear", "barAlignment": 0, "lineWidth": 1, "fillOpacity": 10, "gradientMode": "none", "spanNulls": false, "insertNulls": false, "showPoints": "never", "pointSize": 5, "stacking": {"mode": "none", "group": "A"}, "axisPlacement": "auto", "axisLabel": "", "axisColorMode": "text", "axisBorderShow": false, "scaleDistribution": {"type": "linear"}, "axisCenteredZero": false, "hideFrom": {"tooltip": false, "viz": false, "legend": false}, "thresholdsStyle": {"mode": "off"}}, "mappings": [], "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}]}}, "overrides": []},
-              "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+              "gridPos": {"h": 8, "w": 12, "x": 12, "y": 32},
               "id": 6,
               "options": {"legend": {"calcs": ["lastNotNull"], "displayMode": "list", "placement": "bottom", "showLegend": true}, "tooltip": {"mode": "single", "sort": "none"}},
-              "targets": [{"datasource": {"type": "prometheus", "uid": "prometheus"}, "editorMode": "code", "expr": "{__name__=~\"redis_.*|valkey_.*\", service_namespace=\"otel-demo\"}", "legendFormat": "{{__name__}}", "range": true, "refId": "A"}],
+              "targets": [{"datasource": {"type": "prometheus", "uid": "mimir"}, "editorMode": "code", "expr": "{__name__=~\"redis_.*|valkey_.*\", service_namespace=\"otel-demo\"}", "legendFormat": "{{__name__}}", "range": true, "refId": "A"}],
               "title": "Cart Storage Metrics",
               "type": "timeseries"
             }

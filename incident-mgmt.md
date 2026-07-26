@@ -45,10 +45,10 @@ records explicitly, run `make seed local`.
 After `make up local` succeeds, use separate terminals for foreground demo
 processes.
 
-Forward the Kubernetes demo app and Grafana:
+Forward the Kubernetes demo app and observability endpoints:
 
 ```sh
-make ports local
+make ports-forward local
 ```
 
 Start the local incident record API and web UI:
@@ -63,10 +63,12 @@ Then use:
 - Load Generator: `http://localhost:8080/loadgen/`
 - Feature Flags: `http://localhost:8080/feature/`
 - Grafana: `http://localhost:3000/` with `admin` / `admin`
+- Prometheus: `http://localhost:9090/`
+- Mimir: `http://localhost:9009/`
 - Incident record API: `http://localhost:8090/`
 - Incident management UI: `http://localhost:8091/`
 
-`make ports local` and `make serve local` are intentionally separate because
+`make ports-forward local` and `make serve local` are intentionally separate because
 both are long-running foreground commands. Press `Ctrl-C` to stop each one.
 
 To verify an already-running local demo without reinstalling or redeploying:
@@ -127,10 +129,10 @@ state.
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
 | [0.1](specs/stories/000.1-run-the-system-locally-on-minikube.md) | Run the system locally on minikube | Done | Local minikube startup is now part of `make up/status local` with the qemu2 driver. |
-| [0.2](specs/stories/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | In progress | Local orchestration is consolidated into `make up/down/status/verify/ports/serve local`; cloud orchestration is still pending. |
+| [0.2](specs/stories/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | In progress | Local orchestration is consolidated into `make up/down/status/verify/ports-forward/serve local`; cloud orchestration is still pending. |
 | [1](specs/stories/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
 | [2](specs/stories/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm as part of `make up local` and is verified by `make verify local`. |
-| [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, and an OTel collector through `make up local`; local metrics use Prometheus rather than Mimir to fit the minikube profile. |
+| [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, Mimir, and an OTel collector through `make up local`; Prometheus remote-writes metrics to Mimir and Grafana queries Mimir. |
 | [4](specs/stories/004-add-incident-injection-tooling.md) | Add incident injection tooling | Done | `chaos/incidents.sh` implements script-first incident injection and recovery; `chaos/test-incidents.sh` is verified locally. |
 | [5](specs/stories/005-design-the-multi-agent-incident-management-system.md) | Design the multi-agent incident management system | Done | Functional definition reviewed and split into delivery stories 8-13. |
 | [6](specs/stories/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Planned | Not started. |

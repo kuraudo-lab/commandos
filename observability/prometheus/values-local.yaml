@@ -12,6 +12,7 @@ prometheus-pushgateway:
 
 server:
   extraFlags:
+    - web.enable-lifecycle
     - web.enable-otlp-receiver
     - web.enable-remote-write-receiver
     - enable-feature=exemplar-storage
@@ -20,6 +21,10 @@ server:
     enabled: false
   service:
     servicePort: 80
+  remoteWrite:
+    - url: http://observability-mimir:9009/api/v1/push
+      headers:
+        X-Scope-OrgID: sre
   resources:
     requests:
       cpu: 100m

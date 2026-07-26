@@ -100,10 +100,12 @@ trap cleanup EXIT INT TERM
 start_port_forward demo "$APP_NAMESPACE" frontend-proxy "8080:8080"
 start_port_forward grafana "$OBS_NAMESPACE" observability-grafana "3000:80"
 start_port_forward prometheus "$OBS_NAMESPACE" observability-prometheus-server "9090:80"
+start_port_forward mimir "$OBS_NAMESPACE" observability-mimir "9009:9009"
 
 wait_for_http_response "http://127.0.0.1:8080/" "Demo app"
 wait_for_url "http://127.0.0.1:3000/api/health" "Grafana"
 wait_for_url "http://127.0.0.1:9090/-/ready" "Prometheus"
+wait_for_url "http://127.0.0.1:9009/ready" "Mimir"
 
 log ""
 log "Forwarding is active. Press Ctrl-C to stop."
@@ -112,6 +114,7 @@ log "Load Generator: http://localhost:8080/loadgen/"
 log "Feature Flags: http://localhost:8080/feature/"
 log "Grafana: http://localhost:3000/  (admin / admin)"
 log "Prometheus: http://localhost:9090/"
+log "Mimir: http://localhost:9009/"
 
 while :; do
   sleep 3600

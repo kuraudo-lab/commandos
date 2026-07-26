@@ -47,6 +47,7 @@ PROMETHEUS_RELEASE ?= observability-prometheus
 PROMETHEUS_CHART ?= prometheus-community/prometheus
 PROMETHEUS_CHART_VERSION ?= 29.17.0
 PROMETHEUS_VALUES ?= observability/prometheus/values-local.yaml
+MIMIR_MANIFEST ?= observability/mimir/mimir-local.yaml
 BLACKBOX_RELEASE ?= observability-blackbox-exporter
 BLACKBOX_CHART ?= prometheus-community/prometheus-blackbox-exporter
 BLACKBOX_CHART_VERSION ?= 11.15.1
@@ -68,9 +69,9 @@ MINIKUBE_PROXY_ARGS := $(MINIKUBE_HTTP_PROXY_ARGS) $(MINIKUBE_HTTPS_PROXY_ARGS) 
 HOST_PROXY_ENV := $(if $(HOST_HTTP_PROXY),HTTP_PROXY=$(HOST_HTTP_PROXY) http_proxy=$(HOST_HTTP_PROXY) HTTPS_PROXY=$(HOST_HTTPS_PROXY) https_proxy=$(HOST_HTTPS_PROXY) NO_PROXY=$(HOST_NO_PROXY) no_proxy=$(HOST_NO_PROXY),)
 SEED_RESET_ARG := $(if $(filter 1 true yes,$(RESET_SEED)),--reset,)
 
-.PHONY: help local cloud up down destroy status verify ports serve agents test validate tools seed \
+.PHONY: help local cloud up down destroy status verify ports ports-forward serve agents test validate tools seed \
 	_check-local-tools _check-driver-tools _check-helm-tools _helm-repos \
-	_up-local _down-local _destroy-local _status-local _verify-local _ports-local _serve-local \
+	_up-local _down-local _destroy-local _status-local _verify-local _ports-forward-local _serve-local \
 	_tools-local _seed-local _agents-local _up-cloud _down-cloud _destroy-cloud _status-cloud _verify-cloud _agents-cloud \
 	_apps-up _apps-status _apps-smoke _apps-down _delete-service-if-namespace-exists _delete-configmap-if-namespace-exists _delete-deployment-if-namespace-exists _observability-up \
 	_observability-status _observability-smoke _observability-down
@@ -84,7 +85,8 @@ help:
 	@echo "  make destroy local Delete the full local demo environment"
 	@echo "  make status local  Show local cluster and release status"
 	@echo "  make verify local  Run local smoke checks and config validation"
-	@echo "  make ports local   Forward demo app and Grafana"
+	@echo "  make ports-forward local"
+	@echo "                     Forward demo app, Grafana, Prometheus, and Mimir"
 	@echo "  make serve local   Run local record API and React UI"
 	@echo "  make agents local  Run the local incident orchestrator agent loop"
 	@echo "  make seed local RESET_SEED=1  Reset and reseed local incident records"
@@ -115,7 +117,10 @@ verify:
 	$(MAKE) _verify-$(ENV)
 
 ports:
-	$(MAKE) _ports-$(ENV)
+	$(MAKE) ports-forward $(ENV)
+
+ports-forward:
+	$(MAKE) _ports-forward-$(ENV)
 
 serve:
 	$(MAKE) _serve-$(ENV)
@@ -178,7 +183,7 @@ _verify-local:
 	uv run python scripts/validate-agent-config.py
 	uv run python scripts/validate-incident-records.py
 
-_ports-local: _check-local-tools
+_ports-forward-local: _check-local-tools
 	APP_NAMESPACE=$(APP_NAMESPACE) OBS_NAMESPACE=$(OBS_NAMESPACE) ./scripts/port-forward-local.sh
 
 _serve-local:
@@ -312,6 +317,8 @@ _observability-up: _helm-repos
 		--values $(PROMETHEUS_VALUES) \
 		--wait \
 		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	kubectl apply --namespace $(OBS_NAMESPACE) -f $(MIMIR_MANIFEST)
+	kubectl rollout status deployment/observability-mimir --namespace $(OBS_NAMESPACE) --timeout=$(OBS_HELM_WAIT_TIMEOUT)
 	$(MAKE) _delete-service-if-namespace-exists NAMESPACE=$(OBS_NAMESPACE) SERVICE=observability-otel-collector
 	helm upgrade --install $(OBS_COLLECTOR_RELEASE) $(OBS_COLLECTOR_CHART) \
 		--version $(OBS_COLLECTOR_CHART_VERSION) \
@@ -339,6 +346,7 @@ _observability-down:
 	helm uninstall $(GRAFANA_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(OBS_COLLECTOR_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(PROMETHEUS_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
+	kubectl delete --namespace $(OBS_NAMESPACE) -f $(MIMIR_MANIFEST) --ignore-not-found
 	helm uninstall $(BLACKBOX_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(TEMPO_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 	helm uninstall $(LOKI_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found

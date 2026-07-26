@@ -19,14 +19,23 @@ tempo:
         path: /var/tempo/wal
   metricsGenerator:
     enabled: true
-    remoteWriteUrl: http://observability-prometheus-server/api/v1/write
     processor:
       service_graphs: {}
       span_metrics: {}
     storage:
       path: /var/tempo/metrics
+      remote_write:
+        - url: http://observability-mimir:9009/api/v1/push
+          headers:
+            X-Scope-OrgID: sre
     traces_storage:
       path: /var/tempo/traces
+  overrides:
+    defaults:
+      metrics_generator:
+        processors:
+          - service-graphs
+          - span-metrics
 
 persistence:
   enabled: false

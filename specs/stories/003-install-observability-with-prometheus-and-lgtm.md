@@ -48,7 +48,7 @@ Implementation notes:
 - Access the Story 3 Grafana instance with:
 
   ```sh
-  make ports local
+  make ports-forward local
   ```
 
   Then open `http://localhost:3000` and log in with `admin` / `admin`.
@@ -56,11 +56,13 @@ Implementation notes:
 - To open both the demo app and the Story 3 Grafana with one command, run:
 
   ```sh
-  make ports local
+  make ports-forward local
   ```
 
   This forwards the demo frontend to `http://localhost:8080` and Grafana to
-  `http://localhost:3000`. Press `Ctrl-C` to stop both forwards.
+  `http://localhost:3000`; Prometheus is available at `http://localhost:9090`
+  and Mimir is available at `http://localhost:9009`. Press `Ctrl-C` to stop the
+  forwards.
 
 - The Story 3 Grafana is separate from the Grafana bundled inside the
   OpenTelemetry Demo. Use the Story 3 Grafana for incident-management views.
