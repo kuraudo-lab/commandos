@@ -111,14 +111,36 @@ state.
 
 ## AWS EKS Demo
 
-The EKS workflow assumes the cluster already exists and your current `kubectl`
-context points to it. The cluster must have:
+Provision a default low-cost EKS cluster with Terraform:
 
-- Helm and `kubectl` available on the operator machine.
-- An EBS CSI-backed `gp3` StorageClass.
-- AWS Load Balancer Controller or EKS load balancing support for `Service`
-  objects with AWS NLB annotations.
-- Enough worker capacity for the OpenTelemetry Demo and the observability stack.
+```sh
+make eks-infra-init
+make eks-infra-plan
+make eks-infra-apply
+```
+
+The Terraform code lives in `infra/aws/eks`. It defaults to `ap-south-1`
+because AWS official Price List data checked on 2026-07-26 showed
+`ap-south-1` and `ap-south-2` tied as the cheapest eligible commercial EKS
+regions for this lab profile. `ap-south-1` is used as the tie-breaker because it
+is the more established region. Override `aws_region` in Terraform if needed.
+
+The Terraform-managed cluster includes:
+
+- Public subnets and no NAT Gateway to keep PoC cost down.
+- A managed ARM node group using `t4g.small` by default.
+- EBS CSI and a default `gp3` StorageClass.
+- AWS Load Balancer Controller for NLB-backed `Service` objects.
+
+After Terraform finishes, configure `kubectl` from the output command:
+
+```sh
+cd infra/aws/eks
+terraform output kubeconfig_update_command
+```
+
+The EKS deployment workflow assumes your current `kubectl` context points to
+the cluster and the operator machine has Helm and `kubectl`.
 
 Deploy to the current EKS context:
 
@@ -166,6 +188,12 @@ Delete the demo namespaces after removing releases:
 make destroy eks
 ```
 
+Remove Terraform-managed infrastructure after the demo stack has been removed:
+
+```sh
+make eks-infra-destroy
+```
+
 ## Requirements
 
 - The whole environment can be set up and torn down with one command to control
@@ -173,14 +201,14 @@ make destroy eks
 - Local development should work on minikube before using Alibaba Cloud.
 - Each major component should live in its own subproject because this repository
   is a monorepo.
-- Cloud infrastructure should prefer Alibaba Cloud for lower-cost PoC
-  deployments.
+- Cloud infrastructure should stay cost-conscious; this repo currently includes
+  AWS EKS Terraform and keeps Alibaba Cloud as planned future work.
 - The system should be demonstrable end-to-end: deploy services, inject an
   incident, detect it, coordinate a response, and record status updates.
 
 ## Proposed Subprojects
 
-- `infra`: Terraform code for Alibaba Cloud resources and Kubernetes access.
+- `infra`: Terraform code for cloud resources and Kubernetes access.
 - `apps`: sample applications and Helm values used as incident targets.
 - `observability`: Prometheus and LGTM stack configuration.
 - `chaos`: incident injection tools and scenarios.
@@ -193,7 +221,7 @@ make destroy eks
 | --- | --- | --- | --- |
 | [0.1](specs/stories/000.1-run-the-system-locally-on-minikube.md) | Run the system locally on minikube | Done | Local minikube startup is now part of `make up/status local` with the qemu2 driver. |
 | [0.2](specs/stories/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | In progress | Local orchestration is consolidated into `make up/down/status/verify/ports-forward/serve local`; EKS orchestration is available for existing clusters. |
-| [1](specs/stories/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | Not started. |
+| [1](specs/stories/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | AWS EKS Terraform exists as an alternate cloud path; Alibaba Cloud remains planned. |
 | [2](specs/stories/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm as part of `make up local` and is verified by `make verify local`. |
 | [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, Mimir, and an OTel collector through `make up local`; Prometheus remote-writes metrics to Mimir and Grafana queries Mimir. |
 | [4](specs/stories/004-add-incident-injection-tooling.md) | Add incident injection tooling | Done | `chaos/incidents.sh` implements script-first incident injection and recovery; `chaos/test-incidents.sh` is verified locally. |

@@ -77,13 +77,31 @@ make down local
 
 ## AWS EKS 演示
 
-EKS 工作流假设集群已经创建，并且当前 `kubectl` context 已经指向该集群。集群需要具备：
+用 Terraform 创建默认低成本 EKS 集群：
 
-- 操作机已安装 Helm 和 `kubectl`。
-- EBS CSI 支持的 `gp3` StorageClass。
-- AWS Load Balancer Controller 或 EKS 对带 AWS NLB annotations 的 `Service`
-  对象的负载均衡支持。
-- 足够运行 OpenTelemetry Demo 和 observability stack 的 worker 资源。
+```sh
+make eks-infra-init
+make eks-infra-plan
+make eks-infra-apply
+```
+
+Terraform 代码位于 `infra/aws/eks`。默认 region 是 `ap-south-1`，因为 2026-07-26 查询 AWS 官方 Price List 后，`ap-south-1` 和 `ap-south-2` 在本实验的核心成本上并列最低；默认选择更成熟的 `ap-south-1` 作为 tie-breaker。如需切换，可覆盖 Terraform 的 `aws_region`。
+
+Terraform 创建的集群包含：
+
+- 公有子网，不创建 NAT Gateway，以降低 PoC 成本。
+- 默认使用 `t4g.small` 的 ARM managed node group。
+- EBS CSI 和默认 `gp3` StorageClass。
+- AWS Load Balancer Controller，用于创建 NLB-backed `Service`。
+
+Terraform 完成后，用输出命令配置 `kubectl`：
+
+```sh
+cd infra/aws/eks
+terraform output kubeconfig_update_command
+```
+
+EKS 部署流程假设当前 `kubectl` context 已经指向该集群，并且操作机已安装 Helm 和 `kubectl`。
 
 部署到当前 EKS context：
 
@@ -128,4 +146,10 @@ make down eks
 
 ```sh
 make destroy eks
+```
+
+删除 demo stack 后，再删除 Terraform 管理的基础设施：
+
+```sh
+make eks-infra-destroy
 ```

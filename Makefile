@@ -26,6 +26,7 @@ HOST_HTTP_PROXY ?=
 HOST_HTTPS_PROXY ?= $(HOST_HTTP_PROXY)
 HOST_NO_PROXY ?= localhost,127.0.0.1,::1
 RESET_SEED ?= 0
+AWS_EKS_INFRA_DIR ?= infra/aws/eks
 
 APP_NAMESPACE ?= otel-demo
 OBS_NAMESPACE ?= observability
@@ -84,6 +85,7 @@ HOST_PROXY_ENV := $(if $(HOST_HTTP_PROXY),HTTP_PROXY=$(HOST_HTTP_PROXY) http_pro
 SEED_RESET_ARG := $(if $(filter 1 true yes,$(RESET_SEED)),--reset,)
 
 .PHONY: help local cloud eks up down destroy status verify ports ports-forward serve agents test validate tools seed \
+	eks-infra-init eks-infra-plan eks-infra-apply eks-infra-destroy eks-infra-output \
 	_check-local-tools _check-driver-tools _check-helm-tools _helm-repos \
 	_up-local _down-local _destroy-local _status-local _verify-local _ports-forward-local _serve-local \
 	_tools-local _seed-local _agents-local _check-eks-tools _up-eks _down-eks _destroy-eks _status-eks _verify-eks _ports-forward-eks _serve-eks _tools-eks _seed-eks _agents-eks _up-cloud _down-cloud _destroy-cloud _status-cloud _verify-cloud _agents-cloud \
@@ -105,6 +107,8 @@ help:
 	@echo "  make agents local  Run the local incident orchestrator agent loop"
 	@echo "  make seed local RESET_SEED=1  Reset and reseed local incident records"
 	@echo "  make up eks        Deploy the demo and observability stack to the current EKS context"
+	@echo "  make eks-infra-apply"
+	@echo "                     Provision the default low-cost AWS EKS cluster with Terraform"
 	@echo "  make down eks      Remove the EKS demo releases from the current context"
 	@echo "  make verify eks    Run EKS smoke checks through kubectl port-forward"
 	@echo "  make test          Run unit tests"
@@ -149,6 +153,21 @@ tools:
 
 seed:
 	$(MAKE) _seed-$(ENV)
+
+eks-infra-init:
+	cd $(AWS_EKS_INFRA_DIR) && terraform init
+
+eks-infra-plan:
+	cd $(AWS_EKS_INFRA_DIR) && terraform plan
+
+eks-infra-apply:
+	cd $(AWS_EKS_INFRA_DIR) && terraform apply
+
+eks-infra-destroy:
+	cd $(AWS_EKS_INFRA_DIR) && terraform destroy
+
+eks-infra-output:
+	cd $(AWS_EKS_INFRA_DIR) && terraform output
 
 test:
 	uv run pytest
