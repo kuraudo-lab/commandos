@@ -40,6 +40,9 @@ provider "kubernetes" {
 }
 
 provider "helm" {
+  repository_config_path = "${path.module}/helm-repositories.yaml"
+  repository_cache       = "${path.module}/.terraform/helm-cache"
+
   kubernetes {
     host                   = aws_eks_cluster.this.endpoint
     cluster_ca_certificate = base64decode(aws_eks_cluster.this.certificate_authority[0].data)

@@ -192,14 +192,32 @@ resource "aws_eks_node_group" "this" {
     max_unavailable = 1
   }
 
+  dynamic "remote_access" {
+    for_each = var.node_ssh_key_name == null ? [] : [var.node_ssh_key_name]
+
+    content {
+      ec2_ssh_key               = remote_access.value
+      source_security_group_ids = var.allow_node_ssh_from_internet ? null : var.node_ssh_source_security_group_ids
+    }
+  }
+
   labels = {
     workload = "commandos-demo"
+  }
+
+  lifecycle {
+    precondition {
+      condition     = var.node_ssh_key_name == null || var.allow_node_ssh_from_internet || length(var.node_ssh_source_security_group_ids) > 0
+      error_message = "Set node_ssh_source_security_group_ids when node_ssh_key_name is set, or explicitly set allow_node_ssh_from_internet=true."
+    }
   }
 
   depends_on = [
     aws_iam_role_policy_attachment.nodes_worker,
     aws_iam_role_policy_attachment.nodes_cni,
     aws_iam_role_policy_attachment.nodes_ecr,
+    aws_eks_addon.vpc_cni,
+    aws_eks_addon.kube_proxy,
   ]
 
   tags = local.tags
@@ -210,8 +228,6 @@ resource "aws_eks_addon" "vpc_cni" {
   addon_name                  = "vpc-cni"
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
-
-  depends_on = [aws_eks_node_group.this]
 }
 
 resource "aws_eks_addon" "kube_proxy" {
@@ -219,8 +235,6 @@ resource "aws_eks_addon" "kube_proxy" {
   addon_name                  = "kube-proxy"
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
-
-  depends_on = [aws_eks_node_group.this]
 }
 
 resource "aws_eks_addon" "coredns" {
@@ -309,11 +323,9 @@ module "irsa_aws_load_balancer_controller" {
 resource "helm_release" "aws_load_balancer_controller" {
   count = var.enable_aws_load_balancer_controller ? 1 : 0
 
-  name       = "aws-load-balancer-controller"
-  repository = "https://aws.github.io/eks-charts"
-  chart      = "aws-load-balancer-controller"
-  namespace  = "kube-system"
-  version    = var.aws_load_balancer_controller_chart_version
+  name      = "aws-load-balancer-controller"
+  chart     = "https://aws.github.io/eks-charts/aws-load-balancer-controller-${var.aws_load_balancer_controller_chart_version}.tgz"
+  namespace = "kube-system"
 
   set {
     name  = "clusterName"

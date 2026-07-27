@@ -40,6 +40,19 @@ node_instance_types = ["t3.small"]
 node_ami_type       = "AL2023_x86_64_STANDARD"
 ```
 
+To enable SSH on newly created managed worker nodes, provide an existing EC2 key
+pair name and a source security group, typically a bastion or admin host security
+group:
+
+```hcl
+node_ssh_key_name                  = "your-existing-ec2-key-pair-name"
+node_ssh_source_security_group_ids = ["sg-0123456789abcdef0"]
+```
+
+Changing SSH remote access settings replaces the managed node group. Terraform
+blocks `node_ssh_key_name` without a source security group unless
+`allow_node_ssh_from_internet = true` is set explicitly.
+
 ## Usage
 
 ```sh

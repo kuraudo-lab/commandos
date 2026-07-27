@@ -23,6 +23,22 @@ fail() {
   exit 1
 }
 
+fail_with_response() {
+  message="$1"
+  response="$2"
+
+  printf 'error: %s\n' "$message" >&2
+  printf '%s\n' "--- last response ---" >&2
+  printf '%s' "$response" | head -c 2000 >&2 || true
+  printf '\n' >&2
+  for file in "$TMP_BASE".*.log; do
+    [ -f "$file" ] || continue
+    printf '%s\n' "--- $(basename "$file") ---" >&2
+    tail -40 "$file" >&2 || true
+  done
+  exit 1
+}
+
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || fail "$1 is required"
 }
@@ -60,6 +76,7 @@ wait_for_url() {
 
 wait_for_mimir_series() {
   attempts="${1:-60}"
+  response=""
 
   i=1
   while [ "$i" -le "$attempts" ]; do
@@ -73,11 +90,12 @@ wait_for_mimir_series() {
     i=$((i + 1))
   done
 
-  fail "Mimir query API did not return non-empty Prometheus data"
+  fail_with_response "Mimir query API did not return non-empty Prometheus data" "$response"
 }
 
 wait_for_mimir_service_graph_series() {
   attempts="${1:-90}"
+  response=""
 
   i=1
   while [ "$i" -le "$attempts" ]; do
@@ -91,7 +109,7 @@ wait_for_mimir_service_graph_series() {
     i=$((i + 1))
   done
 
-  fail "Mimir query API did not return Tempo service graph data"
+  fail_with_response "Mimir query API did not return Tempo service graph data" "$response"
 }
 
 cleanup() {
@@ -126,19 +144,22 @@ wait_for_url "http://127.0.0.1:$MIMIR_PORT/ready" "Mimir"
 wait_for_url "http://127.0.0.1:$LOKI_PORT/ready" "Loki"
 wait_for_url "http://127.0.0.1:$TEMPO_PORT/ready" "Tempo"
 
-prometheus_status="$(curl -s "http://127.0.0.1:$PROMETHEUS_PORT/api/v1/query?query=up" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')"
-[ "$prometheus_status" = "success" ] || fail "Prometheus query API did not return success"
+prometheus_response="$(curl -s "http://127.0.0.1:$PROMETHEUS_PORT/api/v1/query?query=up" || true)"
+prometheus_status="$(printf '%s' "$prometheus_response" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')"
+[ "$prometheus_status" = "success" ] || fail_with_response "Prometheus query API did not return success" "$prometheus_response"
 log "ok: Prometheus query API returned success"
 
 wait_for_mimir_series
 wait_for_mimir_service_graph_series
 
-loki_status="$(curl -s "http://127.0.0.1:$LOKI_PORT/loki/api/v1/labels" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')"
-[ "$loki_status" = "success" ] || fail "Loki labels API did not return success"
+loki_response="$(curl -s "http://127.0.0.1:$LOKI_PORT/loki/api/v1/labels" || true)"
+loki_status="$(printf '%s' "$loki_response" | sed -n 's/.*"status":"\([^"]*\)".*/\1/p')"
+[ "$loki_status" = "success" ] || fail_with_response "Loki labels API did not return success" "$loki_response"
 log "ok: Loki labels API returned success"
 
-tempo_status="$(curl -s "http://127.0.0.1:$TEMPO_PORT/api/search?limit=1" | sed -n 's/.*"traces".*/success/p')"
-[ "$tempo_status" = "success" ] || fail "Tempo search API did not return traces payload"
+tempo_response="$(curl -s "http://127.0.0.1:$TEMPO_PORT/api/search?limit=1" || true)"
+tempo_status="$(printf '%s' "$tempo_response" | sed -n 's/.*"traces".*/success/p')"
+[ "$tempo_status" = "success" ] || fail_with_response "Tempo search API did not return traces payload" "$tempo_response"
 log "ok: Tempo search API returned a traces payload"
 
 grafana_datasources="$(curl -s -u admin:admin "http://127.0.0.1:$GRAFANA_PORT/api/datasources" || true)"

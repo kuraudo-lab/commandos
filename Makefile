@@ -409,6 +409,7 @@ _observability-up: _helm-repos
 		$(call HELM_VALUES_ARGS,$(OBS_COLLECTOR_VALUES)) \
 		--wait \
 		--timeout $(OBS_HELM_WAIT_TIMEOUT)
+	$(MAKE) _delete-service-if-namespace-exists NAMESPACE=$(OBS_NAMESPACE) SERVICE=$(GRAFANA_RELEASE)
 	helm upgrade --install $(GRAFANA_RELEASE) $(GRAFANA_CHART) \
 		--version $(GRAFANA_CHART_VERSION) \
 		--namespace $(OBS_NAMESPACE) \

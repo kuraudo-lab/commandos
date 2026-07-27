@@ -1,7 +1,7 @@
 variable "aws_region" {
-  description = "AWS region for the EKS lab. Defaults to ap-south-1 because AWS official pricing tied it for the cheapest eligible region for this lab profile on 2026-07-26."
+  description = "AWS region for the EKS lab. Defaults to us-east-1 as the stable fallback region after ap-south-1 deployment issues."
   type        = string
-  default     = "ap-south-1"
+  default     = "us-east-1"
 }
 
 variable "environment" {
@@ -73,6 +73,24 @@ variable "node_disk_size_gib" {
   description = "Root volume size per worker node."
   type        = number
   default     = 20
+}
+
+variable "node_ssh_key_name" {
+  description = "Optional EC2 key pair name for SSH access to managed worker nodes. Changing this replaces the node group."
+  type        = string
+  default     = null
+}
+
+variable "node_ssh_source_security_group_ids" {
+  description = "Security group IDs allowed to SSH to managed worker nodes when node_ssh_key_name is set."
+  type        = set(string)
+  default     = []
+}
+
+variable "allow_node_ssh_from_internet" {
+  description = "Allow EKS to open SSH on worker nodes to 0.0.0.0/0 when node_ssh_key_name is set and no source security groups are provided."
+  type        = bool
+  default     = false
 }
 
 variable "create_gp3_storage_class" {
