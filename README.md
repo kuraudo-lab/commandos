@@ -98,7 +98,7 @@ chaos/recover-incidents.sh recover frontend-service-selector-invalid
 
 List all supported scenarios with `chaos/incidents.sh list`. The full command
 matrix and expected Prometheus signals are documented in
-`specs/stories/004-add-incident-injection-tooling.md`.
+`specs/stories/phase-1/004-add-incident-injection-tooling.md`.
 
 To tear down the local demo environment:
 
@@ -217,23 +217,30 @@ make eks-infra-destroy
 
 ## Story Status
 
+### Phase 1
+
 | Story | Title | Status | Notes |
 | --- | --- | --- | --- |
-| [0.1](specs/stories/000.1-run-the-system-locally-on-minikube.md) | Run the system locally on minikube | Done | Local minikube startup is now part of `make up/status local` with the qemu2 driver. |
-| [0.2](specs/stories/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | In progress | Local orchestration is consolidated into `make up/down/status/verify/ports-forward/serve local`; EKS orchestration is available for existing clusters. |
-| [1](specs/stories/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | AWS EKS Terraform exists as an alternate cloud path; Alibaba Cloud remains planned. |
-| [2](specs/stories/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm as part of `make up local` and is verified by `make verify local`. |
-| [3](specs/stories/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, Mimir, and an OTel collector through `make up local`; Prometheus remote-writes metrics to Mimir and Grafana queries Mimir. |
-| [4](specs/stories/004-add-incident-injection-tooling.md) | Add incident injection tooling | Done | `chaos/incidents.sh` implements script-first incident injection and recovery; `chaos/test-incidents.sh` is verified locally. |
-| [5](specs/stories/005-design-the-multi-agent-incident-management-system.md) | Design the multi-agent incident management system | Done | Functional definition reviewed and split into delivery stories 8-13. |
-| [6](specs/stories/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Planned | Not started. |
-| [7](specs/stories/007-support-ali-cloud.md) | Support Alibaba Cloud | Planned | Migration hardening story for all coding, optimization, and testing needed to move the local lab to Alibaba Cloud. |
-| [8](specs/stories/008-define-agent-system-configuration.md) | Define agent system configuration | Done | YAML config, schema, local overlay, execution policy, and `make validate` are verified with `uv` and Python 3.12. |
-| [9](specs/stories/009-define-incident-record-format.md) | Define incident record format | Done | Format docs, complete example, validator, and `make validate` are reviewed. |
-| [10](specs/stories/010-build-incident-record-management-service.md) | Build incident record management service | Done | FastAPI service, Markdown storage adapter, append APIs, tests, and `make serve local` are reviewed. |
-| [11](specs/stories/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Planned | New delivery story split from Story 5. |
-| [12](specs/stories/012-build-incident-management-web-ui.md) | Build incident management web UI | In progress | Independent web UI service has initial incident display and mock data; service packaging and deployment are still pending. |
-| [13](specs/stories/013-deploy-and-verify-the-agent-system.md) | Deploy and verify the agent system | Planned | New delivery story split from Story 5. |
-| [14](specs/stories/014-generate-post-mortem-from-incident.md) | Generate Post-Mortem from Incident | Done | Record service and web UI can generate, view, and download deterministic Markdown post-mortem reports for resolved or closed incidents. |
-| [15](specs/stories/015-generate-kb-runbooks-from-incident.md) | Generate KB Runbooks from Incident | Done | Record service and web UI can generate candidate runbooks, collect review comments, approve or request changes, refresh through pending diffs, render executable command hints, and download Markdown. |
-| [16](specs/stories/016-runbooks-should-be-loaded.md) | KB Runbooks Should Be Loaded | Planned | Story spec file exists as a placeholder and still needs scope and acceptance criteria. |
+| [0.1](specs/stories/phase-1/000.1-run-the-system-locally-on-minikube.md) | Run the system locally on minikube | Done | Local minikube startup is now part of `make up/status local` with the qemu2 driver. |
+| [0.2](specs/stories/phase-1/000.2-provide-one-command-workflows-with-makefile-targets.md) | Provide one-command workflows with Makefile targets | Done | Local orchestration is consolidated into `make up/down/status/verify/ports-forward/serve/agents/seed local`; EKS orchestration is available for existing clusters, and Alibaba Cloud remains a phase 2 cloud story. |
+| [2](specs/stories/phase-1/002-deploy-sample-applications-and-services-with-helm.md) | Deploy sample applications and services with Helm | Done | OpenTelemetry Demo deploys through Helm as part of `make up local` and is verified by `make verify local`. |
+| [3](specs/stories/phase-1/003-install-observability-with-prometheus-and-lgtm.md) | Install observability with Prometheus and LGTM | Done | Independent `observability` namespace deploys Grafana, Loki, Tempo, Prometheus, Mimir, and an OTel collector through `make up local`; Prometheus remote-writes metrics to Mimir and Grafana queries Mimir. |
+| [4](specs/stories/phase-1/004-add-incident-injection-tooling.md) | Add incident injection tooling | Done | `chaos/incidents.sh` implements script-first incident injection and recovery; `chaos/test-incidents.sh` is verified locally. |
+| [5](specs/stories/phase-1/005-design-the-multi-agent-incident-management-system.md) | Design the multi-agent incident management system | Done | Functional definition reviewed and split into delivery stories 8-13. |
+| [6](specs/stories/phase-1/006-demonstrate-an-end-to-end-incident-response.md) | Demonstrate an end-to-end incident response | Done | Phase 1 local demo path covers setup, observability, incident injection, record API/UI, orchestrator loop, approvals, recovery, reports, and teardown. |
+| [8](specs/stories/phase-1/008-define-agent-system-configuration.md) | Define agent system configuration | Done | YAML config, schema, local overlay, execution policy, and `make validate` are verified with `uv` and Python 3.12. |
+| [9](specs/stories/phase-1/009-define-incident-record-format.md) | Define incident record format | Done | Format docs, complete example, validator, and `make validate` are reviewed. |
+| [10](specs/stories/phase-1/010-build-incident-record-management-service.md) | Build incident record management service | Done | FastAPI service, Markdown storage adapter, append APIs, tests, and `make serve local` are reviewed. |
+| [11](specs/stories/phase-1/011-build-multi-agent-orchestrator.md) | Build multi-agent orchestrator | Done | Single-process orchestrator loop coordinates detector, Incident Commander, Operations Lead, Communications Lead, record service writes, advisory runbook context, and approved recovery execution. |
+| [12](specs/stories/phase-1/012-build-incident-management-web-ui.md) | Build incident management web UI | Done | Operator UI supports incident activity, approvals, manual incidents, post-mortems, runbook workflows, and loaded runbook context for the local demo. |
+| [13](specs/stories/phase-1/013-deploy-and-verify-the-agent-system.md) | Deploy and verify the agent system | Done | Phase 1 deploys and verifies the agent system as local foreground services with repository-controlled `make serve/agents/seed local`; cluster-hosted packaging moves to phase 2. |
+| [14](specs/stories/phase-1/014-generate-post-mortem-from-incident.md) | Generate Post-Mortem from Incident | Done | Record service and web UI can generate, view, and download deterministic Markdown post-mortem reports for resolved or closed incidents. |
+| [15](specs/stories/phase-1/015-generate-kb-runbooks-from-incident.md) | Generate KB Runbooks from Incident | Done | Record service and web UI can generate candidate runbooks, collect review comments, approve or request changes, refresh through pending diffs, render executable command hints, and download Markdown. |
+| [16](specs/stories/phase-1/016-runbooks-should-be-loaded.md) | KB Runbooks Should Be Loaded | Done | Approved runbook context is retrieved by the record service, loaded into orchestrator investigation prompts as advisory context, recorded idempotently, and surfaced in the web UI. |
+
+### Phase 2
+
+| Story | Title | Status | Notes |
+| --- | --- | --- | --- |
+| [1](specs/stories/phase-2/001-provision-a-kubernetes-cluster-on-alibaba-cloud.md) | Provision a Kubernetes cluster on Alibaba Cloud | Planned | AWS EKS Terraform exists as an alternate cloud path; Alibaba Cloud remains planned. |
+| [7](specs/stories/phase-2/007-support-ali-cloud.md) | Support Alibaba Cloud | Planned | Migration hardening story for all coding, optimization, and testing needed to move the local lab to Alibaba Cloud. |

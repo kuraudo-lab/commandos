@@ -225,7 +225,11 @@ _serve-local:
 	@echo "Starting record API on http://127.0.0.1:8090"
 	@echo "Starting web UI on http://127.0.0.1:8091"
 	@set -e; \
-	PYTHONPATH=. uv run uvicorn agents.record_service.app:app --host 127.0.0.1 --port 8090 & \
+	if ! command -v npm >/dev/null 2>&1 && [ -s "$$HOME/.nvm/nvm.sh" ]; then \
+		. "$$HOME/.nvm/nvm.sh"; \
+	fi; \
+	command -v npm >/dev/null || { echo "npm is required to run the local web UI"; exit 1; }; \
+	PYTHONPATH=. uv run python -m uvicorn agents.record_service.app:app --host 127.0.0.1 --port 8090 & \
 	RECORD_PID=$$!; \
 	cd agents/web_ui && npm run dev & \
 	UI_PID=$$!; \
@@ -436,5 +440,5 @@ _observability-down:
 	helm uninstall $(LOKI_RELEASE) --namespace $(OBS_NAMESPACE) --ignore-not-found
 
 _up-cloud _down-cloud _destroy-cloud _status-cloud _verify-cloud _agents-cloud:
-	@echo "ENV=cloud is not implemented yet. See specs/stories/007-support-ali-cloud.md."
+	@echo "ENV=cloud is not implemented yet. See specs/stories/phase-2/007-support-ali-cloud.md."
 	@exit 2

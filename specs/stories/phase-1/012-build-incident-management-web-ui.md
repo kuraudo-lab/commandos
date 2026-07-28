@@ -1,5 +1,7 @@
 # Story 12: Build incident management web UI
 
+Status: Done
+
 Goal:
 
 Build the human operator UI for inspecting incidents, agent activity, approvals,
@@ -31,7 +33,8 @@ Acceptance criteria:
 - The UI can display generated status updates and post-incident reports.
   Implemented through timeline/status panels and `GET /reports/{report_path}`.
 - The UI can be used in the end-to-end demo without direct API calls.
-  Partially implemented with `make up local` and `make serve local`.
+  Implemented with `make up local`, `make serve local`, and the local operator
+  workflow.
 
 Implemented files:
 
@@ -57,11 +60,23 @@ Implementation notes:
   polished production product surface.
 - Keep the UI as an independent service. The record service should remain a
   backend API and persistence owner only.
-- This story is still in progress until the UI service packaging and Kubernetes
-  deployment path are completed.
+- Kubernetes packaging is phase 2 work and no longer blocks this phase 1 UI
+  story.
 
 Out of scope:
 
 - Customer-facing status page publishing.
 - Chat or paging integrations.
 - Full multi-user permission model.
+- Kubernetes deployment packaging.
+
+Completion notes:
+
+- The operator UI supports incident lists, incident detail activity, agent
+  assignments, timelines, decisions, evidence, actions, approvals,
+  communications, post-mortem reports, runbook generation/review/approval, and
+  loaded runbook context.
+- The local UI is built during `make up local` and served with `make serve
+  local` against the local record service.
+- Phase 2 can package the same service for cluster-hosted deployment without
+  changing this story's phase 1 demo surface.
